@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -32,17 +31,27 @@ from flow.ui.hub.widgets import (
     KeyCaps,
     Panel,
     StatusDot,
+    StoryRow,
     button,
     caption,
+    key_label,
     page_header,
     scrollable,
     section_title,
     set_role,
     style_table,
 )
-from flow.ui.kit import LANGUAGE_ROLE, RecentRowDelegate, StatTile, VoiceTrace
+from flow.ui.kit import (
+    LANGUAGE_ROLE,
+    STORIES,
+    RecentRowDelegate,
+    StatTile,
+    StoryPlayer,
+    VoiceTrace,
+)
 
 ID_ROLE = Qt.ItemDataRole.UserRole
+STORY_OF = {"push_to_talk": "push", "hands_free": "hands", "command": "command", "fix_last": "fix"}
 
 
 def format_time(ts: datetime, today: date | None = None) -> str:
@@ -119,26 +128,44 @@ class HomePage(QWidget):
         hero_lay.addWidget(self.last_box)
         lay.addWidget(hero)
 
-        # -- shortcuts: two quiet columns of keys -------------------------------------------
+        # -- shortcuts: pick one and the drawing plays how it works ------------------------
         lay.addSpacing(8)
         lay.addWidget(section_title("Shortcuts"))
         self.shortcut_panel = QFrame()
         self.shortcut_panel.setObjectName("Card")
-        grid = QGridLayout(self.shortcut_panel)
-        grid.setContentsMargins(20, 16, 20, 16)
-        grid.setHorizontalSpacing(32)
-        grid.setVerticalSpacing(12)
+        card = QHBoxLayout(self.shortcut_panel)
+        card.setContentsMargins(12, 12, 20, 16)
+        card.setSpacing(20)
+        rows = QVBoxLayout()
+        rows.setSpacing(2)
         self._caps: dict[str, KeyCaps] = {}
+        self.story_rows: dict[str, StoryRow] = {}
         entries = [(name, label) for name, label in BINDING_LABELS.items()] + [("cancel", "Cancel")]
-        for i, (name, label) in enumerate(entries):
+        for name, label in entries:
             caps = KeyCaps("esc" if name == "cancel" else "")
-            if name != "cancel":
+            row = StoryRow(label, caps, clickable=name in STORY_OF)
+            if name in STORY_OF:
                 self._caps[name] = caps
-            cell = QHBoxLayout()
-            cell.setSpacing(12)
-            cell.addWidget(QLabel(label), 1)
-            cell.addWidget(caps)
-            grid.addLayout(cell, i // 2, i % 2)
+                self.story_rows[name] = row
+                row.clicked.connect(lambda n=name: self.show_story(n))
+            rows.addWidget(row)
+        rows.addStretch(1)
+        card.addLayout(rows, 5)
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        self.story = StoryPlayer()
+        self.story.stepChanged.connect(self._story_step)
+        side.addWidget(self.story)
+        foot = QHBoxLayout()
+        self.story_caption = caption(STORIES["idle"][0])
+        self.story_caption.setWordWrap(True)
+        foot.addWidget(self.story_caption, 1)
+        self.story_count = set_role(QLabel(""), "muted")
+        foot.addWidget(self.story_count, 0, Qt.AlignmentFlag.AlignTop)
+        side.addLayout(foot)
+        side.addStretch(1)
+        card.addLayout(side, 4)
+        self._story_binding = ""
         lay.addWidget(self.shortcut_panel)
 
         # -- recent dictations ---------------------------------------------------------------
@@ -244,6 +271,22 @@ class HomePage(QWidget):
     def refresh_shortcuts(self) -> None:
         for name, caps in self._caps.items():
             caps.set_chord(self.ctx.settings.bindings[name])
+
+    def show_story(self, binding: str) -> None:
+        """Select a shortcut row and play its story in the drawing."""
+        self._story_binding = binding
+        for name, row in self.story_rows.items():
+            row.set_selected(name == binding)
+        self.story.play(STORY_OF[binding])
+
+    def _story_step(self, story: str, step: int) -> None:
+        lines = STORIES[story]
+        keys = ""
+        if self._story_binding:
+            chord = self.ctx.settings.bindings.get(self._story_binding, "")
+            keys = " + ".join(key_label(k) for k in chord.split("+") if k)
+        self.story_caption.setText(lines[step].format(keys=keys))
+        self.story_count.setText(f"{step + 1} / {len(lines)}" if len(lines) > 1 else "")
 
     # -- history --------------------------------------------------------------------------------
     def refresh(self) -> None:

@@ -348,3 +348,32 @@ def test_the_microphone_section_shows_how_to_speak_from_a_distance(ctx, qtbot):
         assert fig.current_art().cacheKey() != dark_key  # follows the theme
     finally:
         theme.force_palette(None)
+
+
+def test_home_shortcuts_play_a_story_of_how_each_one_works(ctx, qtbot):
+    from PySide6.QtCore import Qt
+
+    from flow.ui.kit import STORIES
+
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    player = page.story
+    assert player.story == "idle" and not player.current_art().isNull()
+    # clicking a shortcut plays its story from the first step, with the user's own keys
+    qtbot.mouseClick(page.story_rows["hands_free"], Qt.MouseButton.LeftButton)
+    assert (player.story, player.step) == ("hands", 0)
+    assert page.story_rows["hands_free"].property("selected") is True
+    assert "Ctrl" in page.story_caption.text() and "Space" in page.story_caption.text()
+    assert page.story_count.text() == f"1 / {len(STORIES['hands'])}"
+    for _ in range(10):  # the steps advance on a timer and stop on the last one
+        player.advance()
+    assert player.step == len(STORIES["hands"]) - 1 and not player.playing
+    # the arrow keys step through it by hand
+    qtbot.keyClick(player, Qt.Key.Key_Left)
+    assert player.step == len(STORIES["hands"]) - 2
+    # a changed shortcut shows up in the caption
+    bindings = dict(ctx.settings.bindings)
+    bindings["push_to_talk"] = "ctrl+shift"
+    ctx.update(bindings=bindings)
+    qtbot.mouseClick(page.story_rows["push_to_talk"], Qt.MouseButton.LeftButton)
+    assert "Shift" in page.story_caption.text()

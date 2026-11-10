@@ -10,9 +10,21 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from datetime import date
+from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, QRectF, QSize, Qt, Slot
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtCore import (
+    QEasingCurve,
+    QObject,
+    QPropertyAnimation,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QLabel,
@@ -23,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from flow.ui.theme import MOTION_ENTER_MS, current_palette, notifier
+from flow.ui.theme import DARK, MOTION_ENTER_MS, current_palette, notifier
 
 TRACE_BARS = 48
 _LIVE_STATES = ("recording", "handsfree", "command")
@@ -431,3 +443,170 @@ class RecentRowDelegate(QStyledItemDelegate):
         painter.setPen(QColor(pal.border))
         painter.drawLine(option.rect.bottomLeft(), option.rect.bottomRight())
         painter.restore()
+
+
+# -- how a shortcut works: a drawn story, step by step ---------------------------------------------
+ART = Path(__file__).resolve().parent / "art"
+# story: one line per step; {keys} is replaced by the user's own shortcut
+STORIES: dict[str, list[str]] = {
+    "idle": ["Pick a shortcut to see how it works"],
+    "push": [
+        "Hold {keys} and speak",
+        "Let go: Flow Local writes it out and tidies it",
+        "The text lands where your cursor is",
+    ],
+    "hands": [
+        "Tap {keys} to start",
+        "Speak as long as you like, hands free",
+        "Tap {keys} again to stop",
+        "The text lands where your cursor is",
+    ],
+    "command": [
+        "Select some text",
+        "Hold {keys} and say what to change",
+        "Let go: the AI rewrites the selection",
+        "The selection is replaced. Ctrl+Z undoes it",
+    ],
+    "fix": [
+        "Type the right word over the wrong one and select it",
+        "Press {keys}",
+        "Flow Local offers to add it to your dictionary",
+    ],
+}
+STORY_HOLD_MS = 1600  # each step stays this long: time to read its line
+
+
+class StoryPlayer(QWidget):
+    """Plays a shortcut's story as drawn frames that cross-fade, once, then rests on the last one.
+
+    Click to play it again; the arrow keys step through it by hand. Nothing loops and nothing
+    moves while the player is hidden.
+    """
+
+    stepChanged = Signal(str, int)
+    WIDTH = 340  # logical px at most
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAccessibleName("How the selected shortcut works, drawn step by step")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.story, self.step = "idle", 0
+        self.playing = False
+        self._art: dict[str, QPixmap] = {}
+        self._old: QPixmap | None = None
+        self._mix = 1.0
+        self._fade = QVariantAnimation(self)
+        self._fade.setDuration(MOTION_ENTER_MS)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.valueChanged.connect(self._fading)
+        self._timer = QTimer(self)
+        self._timer.setInterval(STORY_HOLD_MS)
+        self._timer.timeout.connect(self.advance)
+        self.refresh()
+        notifier.changed.connect(self.refresh)
+
+    # frames -------------------------------------------------------------------------------
+    def _frame(self, story: str, step: int) -> QPixmap:
+        key = f"{story}-{step}"
+        if key not in self._art:
+            name = "dark" if current_palette() is DARK else "light"
+            self._art[key] = QPixmap(str(ART / f"story-{key}-{name}.png"))
+        return self._art[key]
+
+    def refresh(self) -> None:
+        self._art.clear()
+        self._fit_height()
+        self.update()
+
+    def current_art(self) -> QPixmap:
+        return self._frame(self.story, self.step)
+
+    # playing ------------------------------------------------------------------------------
+    def play(self, story: str) -> None:
+        if story not in STORIES:
+            return
+        self.story = story
+        self._show(0)
+        self.playing = len(STORIES[story]) > 1
+        if self.playing:
+            self._timer.start()
+
+    def advance(self) -> None:
+        if self.step + 1 >= len(STORIES[self.story]):
+            self.stop()
+            return
+        self._show(self.step + 1)
+        if self.step + 1 >= len(STORIES[self.story]):
+            self.stop()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self.playing = False
+
+    def _show(self, step: int) -> None:
+        self._old = self.current_art()
+        self.step = step
+        self._fade.stop()
+        self._mix = 0.0
+        self._fade.start()
+        self.stepChanged.emit(self.story, step)
+        self.update()
+
+    def _fading(self, value: object) -> None:
+        self._mix = float(value)
+        self.update()
+
+    # layout and paint ---------------------------------------------------------------------
+    def _fit_height(self) -> None:
+        art = self.current_art()
+        if not art.isNull():
+            w = min(self.WIDTH, max(160, self.width() or self.WIDTH))
+            self.setFixedHeight(round(w * art.height() / art.width()))
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def hideEvent(self, event) -> None:  # noqa: ANN001, N802
+        self.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001, N802
+        art = self.current_art()
+        if art.isNull():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        w = float(min(self.WIDTH, max(160, self.width())))
+        rect = QRectF((self.width() - w) / 2, 0, w, w * art.height() / art.width())
+        if self._mix < 1.0 and self._old is not None and not self._old.isNull():
+            painter.setOpacity(1.0 - self._mix)
+            painter.drawPixmap(rect, self._old, QRectF(self._old.rect()))
+        painter.setOpacity(self._mix)
+        painter.drawPixmap(rect, art, QRectF(art.rect()))
+        if self.hasFocus():  # a visible focus ring for keyboard users
+            painter.setOpacity(1.0)
+            painter.setPen(QPen(QColor(current_palette().border_strong), 1))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+
+    # input --------------------------------------------------------------------------------
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if event.button() == Qt.MouseButton.LeftButton and self.story != "idle":
+            self.play(self.story)
+
+    def keyPressEvent(self, event) -> None:  # noqa: ANN001, N802
+        last = len(STORIES[self.story]) - 1
+        if event.key() == Qt.Key.Key_Right and self.step < last:
+            self.stop()
+            self._show(self.step + 1)
+        elif event.key() == Qt.Key.Key_Left and self.step > 0:
+            self.stop()
+            self._show(self.step - 1)
+        elif event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Return) and self.story != "idle":
+            self.play(self.story)
+        else:
+            super().keyPressEvent(event)

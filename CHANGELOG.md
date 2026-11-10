@@ -3,6 +3,13 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.11.0 (not released yet)
+
+- Home, Shortcuts: click a shortcut and a drawing of a keyboard and screen plays how it works,
+  step by step, with your own keys in the caption. Push-to-talk, hands-free, Command Mode and Fix
+  last word each have their own story. Click the drawing to play it again, or use the arrow keys
+  to step through it. It plays once and never loops.
+
 ## 0.10.0 (not released yet)
 
 - Speaking from across the desk works much better. The start sound used to be muted with a fixed
