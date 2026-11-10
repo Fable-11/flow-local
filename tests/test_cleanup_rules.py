@@ -60,3 +60,27 @@ def test_a_capitalised_um_before_a_name_is_not_a_filler():
     assert clean_rules("Um I think we should go") == "I think we should go."  # still a hesitation
     assert clean_rules("Um, Karim is late") == "Karim is late."  # the comma marks the pause
     assert clean_rules("that is it, huh") == "That is it, huh."  # not a filler at all
+
+
+def test_first_and_second_that_describe_something_are_not_a_list():
+    # "the first chapter" is an adjective, not a spoken list marker
+    text = "I liked the first chapter, the second chapter and the third chapter"
+    assert clean_rules(text) == text[0].upper() + text[1:] + "."
+    text = "the kids painted the first wall, my second brush broke, then a third coat dried"
+    assert clean_rules(text) == text[0].upper() + text[1:] + "."
+
+
+def test_talking_about_the_words_is_not_a_list():
+    assert clean_rules("the teacher wrote first and second on the board in red chalk") == (
+        "The teacher wrote first and second on the board in red chalk."
+    )
+
+
+def test_two_steps_stay_a_sentence():
+    assert clean_rules("first we eat, second we sleep") == "First we eat, second we sleep."
+
+
+def test_three_spoken_items_still_make_a_list():
+    assert clean_rules("my tasks are first buy milk second call mom third finish the report") == (
+        "My tasks are\n1. Buy milk\n2. Call mom\n3. Finish the report"
+    )

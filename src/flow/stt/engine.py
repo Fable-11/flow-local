@@ -175,6 +175,11 @@ LANG_SURE = 0.85  # language-ID share (of English+Arabic) needed to overrule the
 LANG_UNSURE = 0.15  # between LANG_UNSURE and 1 - LANG_UNSURE the audio is too unclear to trust
 BETTER_BY = 0.1  # the second language must beat the first by this much average log-probability
 INVENTED_BELOW = -0.3  # a stock phrase is only dropped when the model was also unsure of it
+# A recording barely above the room's noise (see enhance.NOISY_SNR_DB) that gives back a few
+# words the model is unsure of is noise read as speech. Measured: real words score about -0.1,
+# noise read as words -0.6 to -1.1.
+DOUBT_WORDS = 3
+DOUBT_BELOW = -0.4
 # What the model makes up when it is forced into the wrong language (or hears silence).
 _INVENTED = {
     "اشتركوا في القناة", "اشترك في القناة", "اشتركوا بالقناة", "ترجمة نانسي قنقر",
@@ -251,6 +256,7 @@ class SttEngine:
         self.choice = choice or choose_model()
         self.model_dir = model_dir
         self._model = None
+        self._noisy = False
 
     @property
     def loaded(self) -> bool:
@@ -314,8 +320,12 @@ class SttEngine:
         language: str | None = None,
         initial_prompt: str | None = None,
         quiet: bool = False,
+        noisy: bool = False,
     ) -> tuple[str, str, float]:
         """Return (text, main_language, language_share).
+
+        ``noisy``: the recording is barely above the room's noise, so a short result the model is
+        unsure of is taken for noise and dropped.
 
         English and Arabic are both understood whatever ``language`` says. The recording is cut
         at pauses and the language of each part is taken from the audio, because a language fixed
@@ -324,6 +334,7 @@ class SttEngine:
         if self._model is None:
             raise RuntimeError("speech model is not loaded")
         preferred = language if language in ALLOWED_LANGUAGES else None
+        self._noisy = noisy
         chunks = self._speech_chunks(audio)
         shares = [self._english_share(audio[a:b]) for a, b in chunks]
         if len(chunks) > 1 and None not in shares:
@@ -387,7 +398,10 @@ class SttEngine:
         )
         segs = list(segments)
         text = " ".join(s.text.strip() for s in segs).strip()
-        return Decoded(text, segment_quality(segs), lang, share if lang == "en" else 1 - share)
+        quality = segment_quality(segs)
+        if self._noisy and len(text.split()) <= DOUBT_WORDS and quality < DOUBT_BELOW:
+            text = ""  # room noise read as "Thank you." or "You": nothing was said
+        return Decoded(text, quality, lang, share if lang == "en" else 1 - share)
 
     def _decode_chunk(
         self,

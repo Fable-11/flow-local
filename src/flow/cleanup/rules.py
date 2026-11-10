@@ -201,21 +201,36 @@ _ORDINALS = [
     (r"sixth(?:ly)?", r"سادس[اً]?[ًا]?"),
 ]
 _ORD_RE = [re.compile(rf"(?<![\w])(?:{en}|{ar})(?![\w])", _F) for en, ar in _ORDINALS]
+MIN_LIST_ITEMS = 3  # "first we eat, second we rest" is usually a sentence; three items is a list
+# "the first page", "my second try", "at first", "one second": the ordinal describes something
+_DESCRIBES = re.compile(
+    r"(?:\b(?:the|a|an|my|your|his|her|our|their|its|this|that|at|each|every|one|two|very|"
+    r"same|whose|which)|\d)\s+$",
+    _F,
+)
+_CONNECTOR = re.compile(r"^(?:and|then|or|so|و|ثم)$", _F)
 
 
-def _lists(text: str) -> str:
+def _marker(rx: re.Pattern[str], text: str, pos: int) -> re.Match[str] | None:
+    for found in rx.finditer(text, pos):
+        if not _DESCRIBES.search(text, 0, found.start()):
+            return found
+    return None
+
+
+def format_lists(text: str) -> str:
+    """A spoken list ("first ... second ... third ...") as numbered lines. Unsure: left alone."""
     if re.search(r"(?m)^\s*(?:\d+\.|[-*•])\s", text):
         return text  # already formatted
-    # two or more consecutive ordinals starting at "first" are strong evidence of a list
     marks: list[tuple[int, int]] = []
     pos = 0
     for rx in _ORD_RE:
-        found = rx.search(text, pos)
+        found = _marker(rx, text, pos)
         if not found:
             break
         marks.append((found.start(), found.end()))
         pos = found.end()
-    if len(marks) < 2:
+    if len(marks) < MIN_LIST_ITEMS:
         return text
     pre = text[: marks[0][0]].rstrip()
     items = []
@@ -223,10 +238,9 @@ def _lists(text: str) -> str:
         stop = marks[i + 1][0] if i + 1 < len(marks) else len(text)
         item = text[end:stop].strip(" \t,:;.،")
         item = re.sub(r"\s+(?:and|then|و)$", "", item, flags=re.I).strip(" ,.;")
-        if item:
-            items.append(item)
-    if len(items) < 2:
-        return text
+        if not item or _CONNECTOR.match(item):
+            return text  # "first and second": the words are being talked about, not used
+        items.append(item)
     body = "\n".join(f"{i}. {it}" for i, it in enumerate(items, 1))
     return f"{pre}\n{body}" if pre else body
 
@@ -272,7 +286,7 @@ def apply_post(text: str, opts: RuleOptions | None = None) -> str:
     text = _tidy(text)
     text = _arabic_punct(text)
     if opts.lists:
-        text = _lists(text)
+        text = format_lists(text)
     text = _sentinels_to_text(text)
     text = _tidy_lines(text)
     if opts.capitalize:

@@ -14,7 +14,10 @@ BLOCK_SAMPLES = 800  # 50 ms per callback: smooth waveform, few wake-ups
 
 
 CUE_FRAME = 320  # 20 ms
-CUE_SPEECH_FLOOR = 0.02  # louder than any bleed from the soft start sound: it must be a voice
+# Only a dead-quiet frame is muted for sure. The old fixed 0.02 erased the first word of anyone
+# speaking from across the desk (their voice is quieter than that); measured, a start sound that
+# reaches the speech model turns into no text, so keeping a frame too many costs nothing.
+CUE_SPEECH_FLOOR = 0.002
 
 
 def blank_cue(audio: np.ndarray, start: int, length: int) -> None:
@@ -35,7 +38,7 @@ def blank_cue(audio: np.ndarray, start: int, length: int) -> None:
 
 PREROLL_KEEP_S = 0.3  # how much audio from before the key press may join the recording
 PREROLL_TAIL_S = 0.1  # the stretch right before the key press that must hold a voice
-PREROLL_FLOOR = 0.006
+PREROLL_FLOOR = 0.002  # a far voice is quiet: the room's own level (x3) does the real work
 
 
 def select_preroll(pre: np.ndarray) -> np.ndarray:

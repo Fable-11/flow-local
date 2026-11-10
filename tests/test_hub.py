@@ -319,3 +319,32 @@ def test_the_mouse_wheel_scrolls_the_page_and_never_changes_a_setting(ctx, qtbot
         assert after == value, f"{type(control).__name__} changed under the wheel"
     assert ctx.settings == before_settings
     assert bar.value() > 0  # the page moved instead
+
+
+def test_the_microphone_section_shows_how_to_speak_from_a_distance(ctx, qtbot):
+    from PySide6.QtCore import Qt
+
+    from flow.ui import theme
+
+    page = SettingsPage(ctx)
+    qtbot.addWidget(page)
+    fig = page.mic_figure
+    assert "30 dB" in page.distance_note.text()
+    assert fig.pose == "desk" and not fig.current_art().isNull()
+    assert fig.accessibleName()  # described for screen readers
+    # the chips, a click on the drawing and the arrow keys all change what it shows
+    page.pose_chips["laptop"].click()
+    assert fig.pose == "laptop" and "laptop" in page.pose_note.text().lower()
+    qtbot.mouseClick(fig, Qt.MouseButton.LeftButton)
+    assert fig.pose == "desk" and page.pose_chips["desk"].isChecked()
+    qtbot.keyClick(fig, Qt.Key.Key_Right)
+    assert fig.pose == "aimed" and page.pose_chips["aimed"].isChecked()
+    try:
+        theme.force_palette(theme.DARK)
+        fig.refresh()
+        dark_key = fig.current_art().cacheKey()
+        theme.force_palette(theme.LIGHT)
+        fig.refresh()
+        assert fig.current_art().cacheKey() != dark_key  # follows the theme
+    finally:
+        theme.force_palette(None)

@@ -6,15 +6,20 @@ from __future__ import annotations
 
 import logging
 import sys
+from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -47,8 +52,139 @@ from flow.ui.hub.widgets import (
     set_role,
 )
 from flow.ui.screens import PREFIX, screen_key, screen_label
+from flow.ui.theme import DARK, MOTION_ENTER_MS, current_palette, notifier
 
 log = logging.getLogger(__name__)
+ART = Path(__file__).resolve().parents[1] / "art"
+
+
+POSES = {  # key: (chip label, what the drawing shows)
+    "desk": (
+        "On the desk",
+        "Lying on the desk, a headset mic faces away from you. It is made for a mouth a few "
+        "centimetres away, so from here it hears you least.",
+    ),
+    "aimed": (
+        "Turned to you",
+        "Turned toward you, the mic hears you straight on. You are still far away: keep "
+        "Automatic volume boost on.",
+    ),
+    "laptop": (
+        "Laptop mic",
+        "A laptop or webcam mic faces you and is made to hear a voice across a desk. Choose it "
+        "in Input device above.",
+    ),
+}
+
+
+class MicFigure(QWidget):
+    """The desk drawing for "Speaking from a distance": three poses that cross-fade.
+
+    Click it, or use the arrow keys, to step through them. The art follows the theme and shrinks
+    with a narrow window; it never scrolls sideways.
+    """
+
+    poseChanged = Signal(str)
+    WIDTH = 520  # logical px at most
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAccessibleName(
+            "A desk with a headset lying flat and an open laptop. Three views: the headset mic "
+            "facing away from you, the headset mic turned toward you, and the laptop's two "
+            "microphones at the top of its screen, facing you"
+        )
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pose = "desk"
+        self._from = "desk"
+        self._art: dict[str, QPixmap] = {}
+        self._mix = 1.0
+        self._fade = QVariantAnimation(self)
+        self._fade.setDuration(MOTION_ENTER_MS)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.valueChanged.connect(self._fading)
+        self.refresh()
+        notifier.changed.connect(self.refresh)
+
+    def refresh(self) -> None:
+        name = "dark" if current_palette() is DARK else "light"
+        self._art = {p: QPixmap(str(ART / f"mic-{p}-{name}.png")) for p in POSES}
+        self._fit_height()
+        self.update()
+
+    def current_art(self) -> QPixmap:
+        return self._art.get(self.pose, QPixmap())
+
+    def set_pose(self, pose: str) -> None:
+        if pose == self.pose or pose not in POSES:
+            return
+        self._from, self.pose = self.pose, pose
+        self._fade.stop()
+        self._mix = 0.0
+        self._fade.start()
+        self.poseChanged.emit(pose)
+        self.update()
+
+    def step(self, by: int) -> None:
+        keys = list(POSES)
+        self.set_pose(keys[(keys.index(self.pose) + by) % len(keys)])
+
+    def _fading(self, value: object) -> None:
+        self._mix = float(value)
+        self.update()
+
+    def _shown_rect(self) -> QRectF:
+        art = self.current_art()
+        if art.isNull():
+            return QRectF()
+        w = float(min(self.WIDTH, max(160, self.width())))
+        h = w * art.height() / art.width()
+        return QRectF((self.width() - w) / 2, 0, w, h)
+
+    def _fit_height(self) -> None:
+        art = self.current_art()
+        if not art.isNull():
+            w = min(self.WIDTH, max(160, self.width() or self.WIDTH))
+            self.setFixedHeight(round(w * art.height() / art.width()))
+
+    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001, N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        rect = self._shown_rect()
+        if self._mix < 1.0 and self._from in self._art:
+            old = self._art[self._from]
+            painter.setOpacity(1.0 - self._mix)
+            painter.drawPixmap(rect, old, QRectF(old.rect()))
+        art = self.current_art()
+        if not art.isNull():
+            painter.setOpacity(self._mix)
+            painter.drawPixmap(rect, art, QRectF(art.rect()))
+        if self.hasFocus():  # a visible focus ring for keyboard users, in the theme's colour
+            painter.setOpacity(1.0)
+            painter.setPen(QPen(QColor(current_palette().border_strong), 1))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.step(1)
+
+    def keyPressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Space):
+            self.step(1)
+        elif event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Up):
+            self.step(-1)
+        else:
+            super().keyPressEvent(event)
+
+
 DEFAULT_MIC = "System default"
 
 
@@ -254,6 +390,7 @@ class SettingsPage(QWidget):
             lambda t: self.ctx.update(mic_device=None if t == DEFAULT_MIC else t)
         )
         panel.add_row("Input device", control=self.mic)
+        panel.add(self._build_distance())
         self.auto_gain = self._check(
             panel,
             "Automatic volume boost",
@@ -276,6 +413,50 @@ class SettingsPage(QWidget):
         self.whisper_mode = self._check(
             panel, "Whisper mode", "whisper_mode", "Boosts quiet speech so you can dictate softly."
         )
+
+    def _build_distance(self) -> QWidget:
+        """Why a mic across the desk hears little, drawn in three poses, and what helps."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(set_role(QLabel("Speaking from a distance"), "strong"))
+        self.distance_note = caption(
+            "From 1 m away your voice reaches the microphone about 30 dB quieter than from 3 cm, "
+            "so where the mic points matters. In Windows sound settings, set the microphone "
+            "level to 100."
+        )
+        lay.addWidget(self.distance_note)
+        lay.addSpacing(8)
+        self.mic_figure = MicFigure()
+        lay.addWidget(self.mic_figure)
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        chips.addStretch(1)
+        self.pose_chips: dict[str, QPushButton] = {}
+        group = QButtonGroup(box)
+        group.setExclusive(True)
+        for key, (label, _note) in POSES.items():
+            chip = button(label, "chip")
+            chip.setCheckable(True)
+            chip.setChecked(key == self.mic_figure.pose)
+            chip.clicked.connect(lambda _c=False, k=key: self.mic_figure.set_pose(k))
+            group.addButton(chip)
+            chips.addWidget(chip)
+            self.pose_chips[key] = chip
+        chips.addStretch(1)
+        lay.addSpacing(8)
+        lay.addLayout(chips)
+        lay.addSpacing(8)
+        self.pose_note = caption(POSES[self.mic_figure.pose][1])
+        self.pose_note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(self.pose_note)
+        self.mic_figure.poseChanged.connect(self._pose_changed)
+        return box
+
+    def _pose_changed(self, pose: str) -> None:
+        self.pose_chips[pose].setChecked(True)
+        self.pose_note.setText(POSES[pose][1])
 
     @staticmethod
     def _mic_names() -> list[str]:

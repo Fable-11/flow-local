@@ -146,3 +146,34 @@ def test_precision_follows_the_graphics_memory():
     assert choose_compute_type("auto", None) == "float16"  # unknown: do not guess
     assert choose_compute_type("accurate", 8192) == "float16"  # the user's choice wins
     assert choose_compute_type("small", 24576) == "int8_float16"
+
+
+def test_an_unsure_short_result_from_near_silence_is_dropped(monkeypatch):
+    """Background noise alone can come back as "Thank you." with low confidence."""
+    eng = SttEngine(ModelChoice("small", "cpu", "int8"))
+    eng.load()
+    unsure = SimpleNamespace(text=" Thank you. ", avg_logprob=-0.6, no_speech_prob=0.0)
+    monkeypatch.setattr(
+        FakeModel, "transcribe", lambda self, audio, **kw: (iter([unsure]), SimpleNamespace())
+    )
+    audio = np.zeros(16000, np.float32)
+    assert eng.transcribe(audio, noisy=True)[0] == ""
+    assert eng.transcribe(audio)[0] == "Thank you."  # a clear recording is trusted
+
+
+def test_near_silence_keeps_a_confident_or_longer_result(monkeypatch):
+    eng = SttEngine(ModelChoice("small", "cpu", "int8"))
+    eng.load()
+    audio = np.zeros(16000, np.float32)
+    sure = SimpleNamespace(text=" Thank you. ", avg_logprob=-0.15, no_speech_prob=0.0)
+    monkeypatch.setattr(
+        FakeModel, "transcribe", lambda self, audio, **kw: (iter([sure]), SimpleNamespace())
+    )
+    assert eng.transcribe(audio, noisy=True)[0] == "Thank you."
+    longer = SimpleNamespace(
+        text=" please call the office tomorrow morning ", avg_logprob=-0.6, no_speech_prob=0.0
+    )
+    monkeypatch.setattr(
+        FakeModel, "transcribe", lambda self, audio, **kw: (iter([longer]), SimpleNamespace())
+    )
+    assert eng.transcribe(audio, noisy=True)[0] == "please call the office tomorrow morning"

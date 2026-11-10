@@ -229,3 +229,15 @@ def test_word_order_is_not_judged_on_short_text_or_after_a_correction():
     fixed = "send the long report to the whole sales team on monday no wait send it on tuesday"
     out = "Send the long report to the whole sales team on Tuesday."
     assert validate_llm_output(fixed, out) is None
+
+
+def test_a_list_that_was_not_dictated_is_rejected():
+    source = "we need to check the logs then restart the server and then tell the team about it"
+    out = "We need to:\n1. Check the logs\n2. Restart the server\n3. Tell the team about it"
+    assert validate_llm_output(source, out) == "made a list that was not dictated"
+
+
+def test_a_dictated_list_may_be_formatted():
+    source = "shopping list first eggs second bread and third some cheese"
+    out = "Shopping list:\n1. Eggs\n2. Bread\n3. Some cheese"
+    assert validate_llm_output(source, out) is None

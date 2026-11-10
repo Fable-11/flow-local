@@ -564,6 +564,7 @@ class Worker:
                 language=s.language_code(),
                 initial_prompt=self.processor.whisper_prompt(),
                 quiet=s.whisper_mode,
+                noisy=prepared.stats.snr_db < enhance.NOISY_SNR_DB,
             )
             if not text:
                 emit("error", enhance.quiet_hint(enhance.analyze(raw_audio)))

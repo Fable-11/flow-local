@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 from flow.cleanup.llm import LlmError, OllamaClient
 from flow.cleanup.prompts import PromptContext, cleanup_messages
-from flow.cleanup.rules import ENTER, SENTINELS, RuleOptions, apply_post, apply_pre
+from flow.cleanup.rules import ENTER, SENTINELS, RuleOptions, apply_post, apply_pre, format_lists
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +44,7 @@ _NEUTRAL = frozenset(
 )
 _WORD = re.compile(r"[\w؀-ۿ]+", re.UNICODE)
 _LINK_TOKEN = re.compile(r"⟦U\d+⟧")
+_LIST_LINE = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s")
 _AR_LETTER = re.compile(r"[ء-ي]")
 _LATIN_LETTER = re.compile(r"[A-Za-z]")
 
@@ -112,6 +113,8 @@ def validate_llm_output(source: str, out: str) -> str | None:
         return "finished a sentence that was cut off"
     if not _CORRECTION_HINT.search(source) and _kept_in_order(source, out) < MIN_KEPT_IN_ORDER:
         return "moved the words around"
+    if _LIST_LINE.search(out) and not _LIST_LINE.search(format_lists(source)):
+        return "made a list that was not dictated"
     return None
 
 

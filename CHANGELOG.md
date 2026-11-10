@@ -3,6 +3,22 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.10.0 (not released yet)
+
+- Speaking from across the desk works much better. The start sound used to be muted with a fixed
+  loudness limit that a distant voice never reaches, so the first word said while it played was
+  erased. The mute now compares with the room's own noise. On test recordings made to sound like a
+  voice 1 m away, wrong words fell from 8.6% to 3.8%, the same as speaking up close.
+- Background noise alone no longer turns into "Thank you." or "You": when a recording is barely
+  above the room's noise, a short result the speech model is unsure of is dropped.
+- Settings, Microphone: an interactive drawing for speaking from a distance. Click it, use the
+  arrow keys or pick a chip to see the headset mic lying on the desk, turned toward you, or the
+  laptop's own microphones, each with a line on what it means for what the app hears.
+- Lists: "the first page ... the second page", "my second try" and talking about the words "first
+  and second" no longer become numbered lists. A spoken list needs three items (first, second,
+  third). The AI cleanup is rejected when it makes a list you did not dictate; your own sentences
+  are kept instead.
+
 ## 0.9.2 (not released yet)
 
 - Privacy: the log file no longer holds what you said. It used to record the text of every
