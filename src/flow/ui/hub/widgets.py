@@ -347,6 +347,8 @@ class StoryRow(QFrame):
     """A shortcut's name and keys. Clicking it (or Enter / Space on it) selects it."""
 
     clicked = Signal()
+    hovered = Signal()  # the pointer came to rest on it
+    left = Signal()
 
     def __init__(self, label: str, caps: QWidget, clickable: bool = True) -> None:
         super().__init__()
@@ -372,6 +374,15 @@ class StoryRow(QFrame):
         if self.property("clickable") and event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mousePressEvent(event)
+
+    def enterEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self.property("clickable"):
+            self.hovered.emit()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
+        self.left.emit()
+        super().leaveEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: ANN001, N802
         if self.property("clickable") and event.key() in (

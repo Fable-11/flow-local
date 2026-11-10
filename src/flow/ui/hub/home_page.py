@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -51,6 +51,7 @@ from flow.ui.kit import (
 )
 
 ID_ROLE = Qt.ItemDataRole.UserRole
+HOVER_REST_MS = 250  # how long the pointer rests on a shortcut before its story plays
 STORY_OF = {"push_to_talk": "push", "hands_free": "hands", "command": "command", "fix_last": "fix"}
 
 
@@ -148,6 +149,8 @@ class HomePage(QWidget):
                 self._caps[name] = caps
                 self.story_rows[name] = row
                 row.clicked.connect(lambda n=name: self.show_story(n))
+                row.hovered.connect(lambda n=name: self._hover_story(n))
+                row.left.connect(self._hover_timer_stop)
             rows.addWidget(row)
         rows.addStretch(1)
         card.addLayout(rows, 5)
@@ -166,6 +169,12 @@ class HomePage(QWidget):
         side.addStretch(1)
         card.addLayout(side, 4)
         self._story_binding = ""
+        # resting the pointer on a shortcut previews it; passing over the list does nothing
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(HOVER_REST_MS)
+        self._hover_timer.timeout.connect(self._hover_play)
+        self._hover_name = ""
         lay.addWidget(self.shortcut_panel)
 
         # -- recent dictations ---------------------------------------------------------------
@@ -278,6 +287,18 @@ class HomePage(QWidget):
         for name, row in self.story_rows.items():
             row.set_selected(name == binding)
         self.story.play(STORY_OF[binding])
+
+    def _hover_story(self, binding: str) -> None:
+        if binding != self._story_binding:
+            self._hover_name = binding
+            self._hover_timer.start()
+
+    def _hover_timer_stop(self) -> None:
+        self._hover_timer.stop()
+
+    def _hover_play(self) -> None:
+        if self._hover_name:
+            self.show_story(self._hover_name)
 
     def _story_step(self, story: str, step: int) -> None:
         lines = STORIES[story]

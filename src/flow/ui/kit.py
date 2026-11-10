@@ -15,6 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import (
     QEasingCurve,
     QObject,
+    QPointF,
     QPropertyAnimation,
     QRectF,
     QSize,
@@ -171,24 +172,112 @@ class WeekChart(QWidget):
     Colour means something: ember is English, sage is Arabic, and today is drawn at full strength
     while earlier days step back. A dashed line marks your usual day, so a bar reads as "more or
     less than usual" at a glance. A day without dictation keeps a small dot, so gaps stay visible.
+
+    Point at a day (its whole column, not only the bar) or use the arrow keys, and a small card
+    gives that day's words, the language split and the difference from your average.
     """
 
     def __init__(self, height: int = 280) -> None:
         super().__init__()
         self.setMinimumHeight(height)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.days: list[tuple[date, int, int]] = []  # (day, english, arabic)
         self.average = 0.0
+        self.focused: int | None = None
         notifier.changed.connect(self.update)
 
     def set_days(self, days: Sequence[tuple], average: float = 0.0) -> None:
         """``days`` holds (day, words) or (day, english, arabic) tuples, oldest first."""
         self.days = [(d[0], d[1], 0) if len(d) == 2 else (d[0], d[1], d[2]) for d in days]
         self.average = average
+        if self.focused is not None and self.focused >= len(self.days):
+            self.focused = None
+        self.setAccessibleDescription(
+            "; ".join(
+                f"{self._day_name(i)}: {en + ar:,} words" for i, (_, en, ar) in enumerate(self.days)
+            )
+        )
         self.update()
 
     def has_arabic(self) -> bool:
         return any(ar for _, _, ar in self.days)
 
+    def legend(self) -> list[tuple[str, str]]:
+        """(label, mark) pairs: a colour swatch per language, the average as a dashed line."""
+        items = [("English", "accent")] + ([("Arabic", "series_2")] if self.has_arabic() else [])
+        if self.average > 0:
+            items.append((f"Your average {self.average:,.0f}", "dashed"))
+        return items
+
+    # -- the readout -------------------------------------------------------------------------
+    def _day_name(self, i: int) -> str:
+        d = self.days[i][0]
+        return "Today" if i == len(self.days) - 1 else f"{d:%a} {d.day} {d:%b}"
+
+    def readout(self) -> list[str]:
+        """The lines of the card for the focused day, or nothing when no day is focused."""
+        if self.focused is None or not self.days:
+            return []
+        _, en, ar = self.days[self.focused]
+        total = en + ar
+        lines = [self._day_name(self.focused)]
+        if not total:
+            return lines + ["No dictation"]
+        lines.append(f"{total:,} words")
+        if self.has_arabic():
+            lines.append(f"English {en:,} · Arabic {ar:,}")
+        if self.average > 0:
+            diff = round(total - self.average)
+            lines.append(
+                "Same as your average"
+                if diff == 0
+                else f"{abs(diff):,} {'above' if diff > 0 else 'below'} your average"
+            )
+        return lines
+
+    def _focus_day(self, i: int | None) -> None:
+        if i != self.focused:
+            self.focused = i
+            self.update()
+
+    def _slot(self) -> float:
+        return self.width() / max(1, len(self.days))
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self.days:
+            i = int(event.position().x() // self._slot())
+            self._focus_day(min(max(i, 0), len(self.days) - 1))
+
+    def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
+        if not self.hasFocus():
+            self._focus_day(None)
+        super().leaveEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: ANN001, N802
+        self._focus_day(None)
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if not self.days:
+            return super().keyPressEvent(event)
+        last = len(self.days) - 1
+        here = self.focused if self.focused is not None else last
+        key = event.key()
+        if key == Qt.Key.Key_Left:
+            self._focus_day(max(0, here - 1) if self.focused is not None else last)
+        elif key == Qt.Key.Key_Right:
+            self._focus_day(min(last, here + 1) if self.focused is not None else last)
+        elif key == Qt.Key.Key_Home:
+            self._focus_day(0)
+        elif key == Qt.Key.Key_End:
+            self._focus_day(last)
+        elif key == Qt.Key.Key_Escape:
+            self._focus_day(None)
+        else:
+            super().keyPressEvent(event)
+
+    # -- painting ----------------------------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: ANN001, N802
         if not self.days:
             return
@@ -199,6 +288,7 @@ class WeekChart(QWidget):
         font = QFont(self.font())
         font.setPixelSize(12)
         p.setFont(font)
+        fm = QFontMetrics(font)
         legend_h = 28
         base = h - 28  # room for the day labels
         chart_top = legend_h + 24  # room for the value above the tallest bar
@@ -208,18 +298,36 @@ class WeekChart(QWidget):
         def y_of(value: float) -> float:
             return base - span * value / top
 
-        # legend: what each colour means
+        # legend: what each colour means, and the dashed line for the usual day
         x = 0.0
-        series = [("English", pal.accent)] + (
-            [("Arabic", pal.series_2)] if self.has_arabic() else []
-        )
-        for name, color in series:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(color))
-            p.drawRoundedRect(QRectF(x, 8, 10, 10), 3, 3)
+        for name, mark in self.legend():
+            if mark == "dashed":
+                pen = QPen(QColor(pal.muted), 1.5, Qt.PenStyle.CustomDashLine)
+                pen.setDashPattern([2, 2])
+                p.setPen(pen)
+                p.drawLine(int(x), 13, int(x + 14), 13)
+                tx = x + 20
+            else:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(getattr(pal, mark)))
+                p.drawRoundedRect(QRectF(x, 8, 10, 10), 3, 3)
+                tx = x + 16
             p.setPen(QColor(pal.secondary))
-            p.drawText(QRectF(x + 16, 4, 80, 18), int(Qt.AlignmentFlag.AlignVCenter), name)
-            x += 16 + QFontMetrics(font).horizontalAdvance(name) + 20
+            p.drawText(
+                QRectF(tx, 4, fm.horizontalAdvance(name) + 4, 18),
+                int(Qt.AlignmentFlag.AlignVCenter),
+                name,
+            )
+            x = tx + fm.horizontalAdvance(name) + 20
+
+        slot = w / len(self.days)
+        # the focused day's column steps up one surface, so the pointer has a target
+        if self.focused is not None:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(pal.surface_hover))
+            p.drawRoundedRect(
+                QRectF(self.focused * slot + 4, chart_top - 20, slot - 8, h - chart_top + 20), 8, 8
+            )
         # baseline
         p.setPen(QColor(pal.border))
         p.drawLine(0, int(base), w, int(base))
@@ -230,19 +338,17 @@ class WeekChart(QWidget):
             p.setPen(pen)
             ya = y_of(self.average)
             p.drawLine(0, int(ya), w, int(ya))
-            label = f"Your average {self.average:,.0f}"
-            lw = QFontMetrics(font).horizontalAdvance(label) + 8
-            p.setPen(QColor(pal.muted))
-            p.drawText(QRectF(w - lw, ya - 20, lw, 18), int(Qt.AlignmentFlag.AlignRight), label)
 
-        slot = w / len(self.days)
+        bar_tops: list[float] = []
         for i, (d, en, ar) in enumerate(self.days):
             today = i == len(self.days) - 1
+            lit = today or i == self.focused
             total = en + ar
             bw = min(slot * 0.46, 40.0)
             left = i * slot + (slot - bw) / 2
             if total:
                 bar = QRectF(left, y_of(total), bw, base - y_of(total))
+                bar_tops.append(bar.top())
                 clip = QPainterPath()
                 clip.addRoundedRect(bar, 6, 6)
                 p.save()
@@ -251,32 +357,69 @@ class WeekChart(QWidget):
                 for value, color, bottom in ((en, pal.accent, 0), (ar, pal.series_2, en)):
                     if value:
                         c = QColor(color)
-                        c.setAlphaF(1.0 if today else 0.62)
+                        c.setAlphaF(1.0 if lit else 0.62)
                         p.setBrush(c)
                         p.drawRect(
                             QRectF(
                                 left, y_of(bottom + value), bw, y_of(bottom) - y_of(bottom + value)
                             )
                         )
+                if en and ar:  # a 2px surface gap between the two languages
+                    p.setPen(QPen(QColor(pal.surface), 2))
+                    p.drawLine(QPointF(left, y_of(en)), QPointF(left + bw, y_of(en)))
                 p.restore()
                 above = self.average and total >= self.average
-                p.setPen(QColor(pal.text if today or above else pal.muted))
+                p.setPen(QColor(pal.text if lit or above else pal.muted))
                 p.drawText(
                     QRectF(i * slot, bar.top() - 22, slot, 18),
                     int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
                     f"{total:,}",
                 )
             else:
+                bar_tops.append(base)
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(pal.border_strong))
                 p.drawEllipse(QRectF(left + bw / 2 - 2, base - 6, 4, 4))
-            p.setPen(QColor(pal.text if today else pal.muted))
+            p.setPen(QColor(pal.text if lit else pal.muted))
             p.drawText(
                 QRectF(i * slot, h - 22, slot, 20),
                 int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter),
                 "Today" if today else d.strftime("%a"),
             )
+        self._paint_card(p, pal, fm, slot, base, bar_tops)
+        if self.hasFocus() and self.focused is None:
+            p.setPen(QPen(QColor(pal.border_strong), 1))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
         p.end()
+
+    def _paint_card(
+        self, p: QPainter, pal, fm: QFontMetrics, slot: float, base: float, tops: list[float]
+    ) -> None:  # noqa: ANN001
+        lines = self.readout()
+        if not lines:
+            return
+        pad, gap = 12, 4
+        lh = fm.height()
+        cw = max(fm.horizontalAdvance(s) for s in lines) + pad * 2
+        ch = len(lines) * lh + (len(lines) - 1) * gap + pad * 2
+        i = self.focused or 0
+        # beside the column, on the side with room, at the height of the bar's top
+        right = (i + 1) * slot - 4
+        x = right + 8 if right + 8 + cw <= self.width() else i * slot + 4 - 8 - cw
+        x = max(0.0, x)
+        y = min(max(28.0, tops[i] - ch / 2), base - ch)
+        card = QRectF(x, y, cw, ch)
+        p.setPen(QPen(QColor(pal.border_strong), 1))
+        p.setBrush(QColor(pal.raised))
+        p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        for n, line in enumerate(lines):
+            p.setPen(QColor(pal.text if n < 2 else pal.secondary))
+            p.drawText(
+                QRectF(x + pad, y + pad + n * (lh + gap), cw - pad * 2, lh),
+                int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                line,
+            )
 
 
 class RankedList(QWidget):

@@ -140,3 +140,40 @@ def test_week_chart_accepts_both_shapes_of_data(qtbot):
     assert not chart.has_arabic()
     chart.set_days([(date(2026, 3, d), 10, d) for d in range(1, 8)], 12)
     assert chart.has_arabic() and not chart.grab().isNull()
+
+
+def test_the_week_chart_answers_a_pointer_or_the_arrow_keys(qtbot):
+    from datetime import timedelta
+
+    from PySide6.QtCore import QPoint, Qt
+
+    chart = WeekChart()
+    qtbot.addWidget(chart)
+    chart.resize(700, 280)
+    chart.show()
+    first = date(2026, 3, 2)  # a Monday
+    days = [(first + timedelta(days=i), en, ar) for i, (en, ar) in enumerate(
+        [(402, 0), (0, 0), (200, 65), (0, 0), (483, 0), (902, 0), (983, 0)]
+    )]
+    chart.set_days(days, average=872)
+    assert chart.focused is None and chart.readout() == []
+    # pointing at a day's column (not only its bar) selects that day
+    qtbot.mouseMove(chart, QPoint(int(700 / 7 * 2.5), 260))
+    assert chart.focused == 2
+    assert chart.readout() == [
+        "Wed 4 Mar", "265 words", "English 200 · Arabic 65", "607 below your average"
+    ]
+    # the arrow keys move between days; Escape lets go
+    chart.setFocus()
+    qtbot.keyClick(chart, Qt.Key.Key_Right)
+    assert chart.focused == 3 and chart.readout()[1] == "No dictation"
+    qtbot.keyClick(chart, Qt.Key.Key_End)
+    assert chart.readout()[0] == "Today" and chart.readout()[-1] == "111 above your average"
+    qtbot.keyClick(chart, Qt.Key.Key_Escape)
+    assert chart.focused is None
+
+
+def test_the_average_sits_in_the_legend_where_no_bar_can_cover_it():
+    chart = WeekChart()
+    chart.set_days([(date(2026, 3, 2), 900, 0)], average=872)
+    assert ("Your average 872", "dashed") in chart.legend()

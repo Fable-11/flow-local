@@ -3,6 +3,16 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.12.0 (not released yet)
+
+- Insights: point at a day in the week chart, or move with the arrow keys, and a small card shows
+  that day's words, the English and Arabic split and how far it was from your average. The whole
+  column answers the pointer, not only the bar.
+- Fixed: a tall bar could cover the "Your average" label. The average now sits in the legend, next
+  to a dashed sample of its line.
+- Home, Shortcuts: rest the pointer on a shortcut for a moment and its story plays; passing over
+  the list does nothing.
+
 ## 0.11.0 (not released yet)
 
 - Home, Shortcuts: click a shortcut and a drawing of a keyboard and screen plays how it works,

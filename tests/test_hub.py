@@ -377,3 +377,17 @@ def test_home_shortcuts_play_a_story_of_how_each_one_works(ctx, qtbot):
     ctx.update(bindings=bindings)
     qtbot.mouseClick(page.story_rows["push_to_talk"], Qt.MouseButton.LeftButton)
     assert "Shift" in page.story_caption.text()
+
+
+def test_resting_the_pointer_on_a_shortcut_previews_its_story(ctx, qtbot):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    page.show()
+    row = page.story_rows["command"]
+    row.hovered.emit()
+    assert page.story.story == "idle"  # passing over a row does nothing yet
+    qtbot.waitUntil(lambda: page.story.story == "command", timeout=1000)
+    page.story_rows["push_to_talk"].hovered.emit()
+    page.story_rows["push_to_talk"].left.emit()  # moved on before the delay: no change
+    qtbot.wait(400)
+    assert page.story.story == "command"
