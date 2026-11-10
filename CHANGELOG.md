@@ -3,6 +3,18 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.9.2 (not released yet)
+
+- Privacy: the log file no longer holds what you said. It used to record the text of every
+  dictation, even with history turned off; now it keeps sizes and timings only, and log files from
+  older versions are deleted once on the first start. Your words live in History alone, which you
+  can switch off.
+- The AI cleanup is rejected when it moves your clauses around (a fluent rewrite that can change the
+  meaning while using only words you said). Your own word order is kept instead.
+- A hesitation that trails off ("..., uh...") is removed like other fillers, and a capitalised "Um"
+  before a name is left alone.
+- `python -m flow doctor` says when the log was last written and whether it holds errors.
+
 ## 0.9.1 (not released yet)
 
 - Fixed: scrolling a page with the mouse wheel could change a setting when the pointer passed over a

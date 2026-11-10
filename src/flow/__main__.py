@@ -93,7 +93,7 @@ def cmd_doctor() -> int:
 
     from flow.audio.capture import list_input_devices
     from flow.cleanup.llm import OllamaClient
-    from flow.logging_setup import log_path
+    from flow.logging_setup import log_health, log_path
     from flow.store.db import default_db_path
     from flow.stt.engine import choose_model, cuda_available
     from flow.stt.models import is_model_cached
@@ -124,7 +124,7 @@ def cmd_doctor() -> int:
     for note in rec.notes:
         print(f"  note: {note}")
     print(f"Database: {shorten_home(default_db_path())}")
-    print(f"Log file: {shorten_home(log_path())}")
+    print(f"Log file: {shorten_home(log_path())} ({log_health()})")
     return 0
 
 

@@ -31,7 +31,7 @@ To make an old version the current one again without losing history, use `git re
 
 ## Privacy
 
-Nothing leaves your computer. The only network use is the **one-time speech model download**, which happens only when you press *Download now* in Settings > Models (or run `transcribe`/`bench` from the command line). Ollama is contacted only on `127.0.0.1`, and the app refuses to talk to any other LLM address (a test covers this). Recordings are never written to disk.
+Nothing leaves your computer. The only network use is the **one-time speech model download**, which happens only when you press *Download now* in Settings > Models (or run `transcribe`/`bench` from the command line). Ollama is contacted only on `127.0.0.1`, and the app refuses to talk to any other LLM address (a test covers this). Recordings are never written to disk. What you said is kept only in History (switch it off in Settings > Privacy); the log file holds sizes and timings, never your words.
 
 ## Setup
 

@@ -205,3 +205,27 @@ def test_ordinary_tidying_is_still_accepted():
     assert validate_llm_output(source, out) is None
     assert validate_llm_output("she give me three books and I read them",
                                "She gave me three books, and I read them.") is None
+
+
+def test_a_rewrite_that_moves_the_clauses_around_is_rejected():
+    source = (
+        "please put the blue folders on the top shelf and send only the red reports "
+        "to the finance team before lunch"
+    )
+    tidy = (
+        "Please put the blue folders on the top shelf, and send only the red reports "
+        "to the finance team before lunch."
+    )
+    assert validate_llm_output(source, tidy) is None
+    moved = (
+        "Before lunch, send the finance team the blue folders, and put only the red reports "
+        "on the top shelf, please."
+    )
+    assert validate_llm_output(source, moved) == "moved the words around"
+
+
+def test_word_order_is_not_judged_on_short_text_or_after_a_correction():
+    assert validate_llm_output("tomorrow we meet at noon", "We meet at noon tomorrow.") is None
+    fixed = "send the long report to the whole sales team on monday no wait send it on tuesday"
+    out = "Send the long report to the whole sales team on Tuesday."
+    assert validate_llm_output(fixed, out) is None

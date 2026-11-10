@@ -535,7 +535,7 @@ class Worker:
             paste_text(result.text, method_for(app.process))
             self.last_command = (app.hwnd, selected, result.text)
             self._record(result.instruction, result.text, app.process, "command", _lang, len(audio) / 16000)
-            log.info("command %r on %d chars -> %d chars", result.instruction, len(selected), len(result.text))
+            log.info("command (%d words) on %d chars -> %d chars", count_words(result.instruction), len(selected), len(result.text))
             emit("done", "")
         except Exception:  # noqa: BLE001
             log.exception("command failed")
@@ -601,9 +601,10 @@ class Worker:
                 self.last_dictation = result.text
                 self._record(text, result.text, app.process, result.kind, lang, len(audio) / 16000)
             now = time.perf_counter()
+            # sizes and timings only: what was said is kept in history alone, which the user controls
             log.info(
-                "[%s] raw=%r -> %r (%s, %.2fs: speech %.2f, cleanup %.2f, insert %.2f, %s)",
-                lang, text, result.text, result.kind, now - t0,
+                "[%s] %d words -> %d words (%s, %.2fs: speech %.2f, cleanup %.2f, insert %.2f, %s)",
+                lang, count_words(text), count_words(result.text), result.kind, now - t0,
                 t_stt - t0, t_clean - t_stt, now - t_clean, app.process,
             )
             emit("done", words_label(result.text))

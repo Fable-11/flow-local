@@ -64,7 +64,11 @@ def _spoken_commands(text: str, opts: RuleOptions) -> str:
 
 # -- fillers ----------------------------------------------------------------------------------
 _EN_FILLER = r"(?:um+|uh+|uhm+|erm+|er|hmm+)"
-_FILLER_SIMPLE = re.compile(rf",?\s*(?<!\w){_EN_FILLER}(?!\w)[,.]?(?=\s|$)", _F)
+# A filler may be followed by a comma or full stop, or by an ellipsis (a trailing-off "uh...").
+_FILLER_SIMPLE = re.compile(
+    rf",?\s*(?<!\w)(?P<word>{_EN_FILLER})(?!\w)(?:(?P<dots>\.\.\.|…)|[,.]?(?=\s|$))", _F
+)
+_NAME_AFTER = re.compile(r"\s+(?!I\b|I')[A-Z][a-z]")  # "Um Kulthum": a name, not a hesitation
 _FILLER_PHRASE = re.compile(
     r"(?:(?<=,)|(?<=^)|(?<=[.!?]))\s*(?:you\s+know|like|i\s+mean)\s*,\s*", _F
 )
@@ -77,7 +81,18 @@ _STUTTER_KEEP = {"had", "that", "is", "very", "no", "bye", "so", "well", "knock"
 
 
 def _fillers(text: str) -> str:
-    text = _FILLER_SIMPLE.sub(" ", text)
+    def _drop(m: re.Match[str]) -> str:
+        # a capitalised "Um" straight before a capitalised word is left alone: it may be a name
+        word = m.group("word")
+        if word[0] == "U" and word.lower().startswith("um") and m.group(0).strip() == word:
+            if _NAME_AFTER.match(text, m.end()):
+                return m.group(0)
+        if m.group("dots"):  # "uh..." ends a sentence in progress; at a sentence start it just goes
+            before = text[: m.start()].rstrip()
+            return " " if not before or before[-1] in ".!?\n" else ". "
+        return " "
+
+    text = _FILLER_SIMPLE.sub(_drop, text)
     text = _FILLER_BRACKETED.sub(" ", text)
     text = _FILLER_PHRASE.sub(" ", text)
     text = _AR_HESITATION.sub(" ", text)

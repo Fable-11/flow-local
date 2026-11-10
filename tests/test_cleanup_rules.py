@@ -47,3 +47,16 @@ def test_idempotent_on_clean_text():
 def test_empty_and_whitespace():
     assert clean_rules("") == ""
     assert clean_rules("   ") == ""
+
+
+def test_a_trailing_hesitation_is_removed():
+    assert clean_rules("Where do you think we should, uh...") == "Where do you think we should."
+    assert clean_rules("so we go there uh") == "So we go there."
+    assert clean_rules("I think, um, we should go") == "I think we should go."
+
+
+def test_a_capitalised_um_before_a_name_is_not_a_filler():
+    assert clean_rules("we heard Um Kulthum all night") == "We heard Um Kulthum all night."
+    assert clean_rules("Um I think we should go") == "I think we should go."  # still a hesitation
+    assert clean_rules("Um, Karim is late") == "Karim is late."  # the comma marks the pause
+    assert clean_rules("that is it, huh") == "That is it, huh."  # not a filler at all

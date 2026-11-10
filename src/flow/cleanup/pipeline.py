@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import difflib
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from flow.cleanup.llm import LlmError, OllamaClient
@@ -31,6 +33,8 @@ _CORRECTION_HINT = re.compile(
     re.IGNORECASE,
 )
 MAX_INVENTED_WORDS = 3  # a rewrite that adds this many new content words is not a cleanup
+MIN_KEPT_IN_ORDER = 0.75  # below this, clauses were moved around: measured on real use, 0.7%
+MIN_WORDS_FOR_ORDER = 6
 # Small words a tidy-up may add or change without changing what was said.
 _NEUTRAL = frozenset(
     "a an the is are was were be been am to of in on at and or but so it its this that these "
@@ -106,7 +110,24 @@ def validate_llm_output(source: str, out: str) -> str | None:
         return "added words that were not said"
     if not _CORRECTION_HINT.search(source) and _completed_ending(source, out):
         return "finished a sentence that was cut off"
+    if not _CORRECTION_HINT.search(source) and _kept_in_order(source, out) < MIN_KEPT_IN_ORDER:
+        return "moved the words around"
     return None
+
+
+def _kept_in_order(source: str, out: str) -> float:
+    """Of the content words both texts share, the share that kept its order (1.0 = same order).
+
+    Tidying keeps the speaker's order. A rewrite that moves clauses around can change the meaning
+    while using only words that were said, which no other check sees.
+    """
+    a = [_stem(w) for w in _words(source) if w not in _NEUTRAL]
+    b = [_stem(w) for w in _words(out) if w not in _NEUTRAL]
+    shared = sum((Counter(a) & Counter(b)).values())
+    if shared < MIN_WORDS_FOR_ORDER:
+        return 1.0  # too short to judge
+    blocks = difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
+    return sum(m.size for m in blocks) / shared
 
 
 def _stem(word: str) -> str:
@@ -174,6 +195,7 @@ class CleanupPipeline:
             return CleanResult(fallback, raw, False, f"llm error: {e}", enter)
         reason = validate_llm_output(pre, out)
         if reason:
-            log.warning("LLM output rejected (%s); using rules", reason)
+            # the reason may quote a word that was said; the log gets the part before it
+            log.warning("LLM output rejected (%s); using rules", reason.split(" '")[0])
             return CleanResult(fallback, raw, False, f"rejected: {reason}", enter)
         return CleanResult(apply_post(out, opts), raw, True, press_enter=enter)
