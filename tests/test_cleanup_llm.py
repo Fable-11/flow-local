@@ -241,3 +241,39 @@ def test_a_dictated_list_may_be_formatted():
     source = "shopping list first eggs second bread and third some cheese"
     out = "Shopping list:\n1. Eggs\n2. Bread\n3. Some cheese"
     assert validate_llm_output(source, out) is None
+
+
+
+def test_a_cleanup_that_swaps_who_is_speaking_is_rejected():
+    reason = "swapped who is speaking or spoken to"
+    cases = [
+        (
+            "please use any tool I have to write the weekly summary",
+            "Please use any tool you have to write the weekly summary.",
+        ),
+        (
+            "ask him to send the files before the meeting starts",
+            "Ask me to send the files before the meeting starts.",
+        ),
+    ]
+    for source, out in cases:
+        assert validate_llm_output(source, out) == reason, source
+
+
+def test_grammar_fixes_that_touch_pronouns_are_kept():
+    ok = [
+        (
+            "can explain the third chart in a few words",
+            "Can you explain the third chart in a few words?",
+        ),
+        (
+            "the two charts look messy can you merge it into one table",
+            "The two charts look messy. Can you merge them into one table?",
+        ),
+        (
+            "I I want to finish the report before lunch today",
+            "I want to finish the report before lunch today.",
+        ),
+    ]
+    for source, out in ok:
+        assert validate_llm_output(source, out) is None, source

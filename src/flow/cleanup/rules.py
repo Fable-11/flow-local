@@ -248,7 +248,7 @@ def format_lists(text: str) -> str:
 # -- post processing ------------------------------------------------------------------------
 _SPACE_BEFORE_PUNCT = re.compile(r"\s+([,.;:!?،؛؟…])")
 _SPACE_AFTER_PUNCT = re.compile(r"([,;!?،؛؟])(?=[^\s\d\"')\]}.,;:!?،؛؟])")
-_SENT_START = re.compile(r"(^|[.!?؟]\s+|\n\s*)([a-z])")
+_SENT_START = re.compile(r"(^|(?<!\.\.)[.!?؟]\s+|\n\s*)([a-z])")  # not after a "..." pause
 _LOWER_I = re.compile(r"(?<![\w'])i(?=(?:'(?:m|ll|ve|d))?(?![\w']))")
 _AR_CHAR = re.compile(rf"[{_AR}]")
 
@@ -270,7 +270,11 @@ def _tidy(text: str) -> str:
     text = _SPACE_BEFORE_PUNCT.sub(r"\1", text)
     text = _SPACE_AFTER_PUNCT.sub(r"\1 ", text)
     text = re.sub(r",\s*([.!?،؟])", r"\1", text)
-    text = re.sub(r"([.!?])\1+", r"\1", text)
+    text = re.sub(r"([!?])\1+", r"\1", text)
+    # a pause written as "..." stays (making it "." starts a sentence nobody said); ".." and
+    # "...." are typing slips
+    text = re.sub(r"(?<!\.)\.\.(?!\.)", ".", text)
+    text = re.sub(r"\.{4,}", "...", text)
     return text.strip()
 
 

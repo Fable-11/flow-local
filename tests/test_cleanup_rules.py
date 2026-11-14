@@ -84,3 +84,18 @@ def test_three_spoken_items_still_make_a_list():
     assert clean_rules("my tasks are first buy milk second call mom third finish the report") == (
         "My tasks are\n1. Buy milk\n2. Call mom\n3. Finish the report"
     )
+
+
+
+def test_a_pause_written_as_dots_is_kept_and_does_not_start_a_new_sentence():
+    # "..." became "." and the next word a capital: "the. The machine", a sentence nobody said
+    assert clean_rules("I was thinking... maybe tomorrow") == "I was thinking... maybe tomorrow."
+    text = "we could try the... the garden later"
+    assert clean_rules(text) == "We could try the... the garden later."
+    assert clean_rules("so we wait for... Monday then") == "So we wait for... Monday then."
+
+
+def test_doubled_marks_are_still_tidied():
+    assert clean_rules("are you sure?? yes!!") == "Are you sure? Yes!"
+    assert clean_rules("that is the end..") == "That is the end."
+    assert clean_rules("wait.... what now") == "Wait... what now."

@@ -3,6 +3,18 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.12.1 (not released yet)
+
+- Fixed: "the one I want" could become "the one eye want", and "top left is" "top left eyes". The
+  eye fix now only acts after my, your, their and our ("my I hurts").
+- Fixed: a word the dictionary learned with a capital ("Code", "Link") was capitalised in every
+  sentence. When the speech model itself writes the word in lowercase at least as often, it is an
+  everyday word and is left alone; names keep their capital.
+- A pause the speech model writes as "..." is kept. It used to become a full stop and start a
+  sentence nobody said ("the. The garden").
+- The AI cleanup is rejected when it swaps who is speaking or spoken to ("the files I have" became
+  "the files you have"). Your own words are kept instead.
+
 ## 0.12.0 (not released yet)
 
 - Insights: point at a day in the week chart, or move with the arrow keys, and a small card shows

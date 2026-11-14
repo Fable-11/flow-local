@@ -45,6 +45,15 @@ _NEUTRAL = frozenset(
 _WORD = re.compile(r"[\w؀-ۿ]+", re.UNICODE)
 _LINK_TOKEN = re.compile(r"⟦U\d+⟧")
 _LIST_LINE = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s")
+# Who a sentence is about. "they/them" is left out: tidying "merge it" into "merge them" is grammar.
+_PERSON = {
+    **dict.fromkeys("i i'm i'll i've i'd me my mine myself".split(), "i"),
+    **dict.fromkeys("you you're you'll you've you'd your yours yourself".split(), "you"),
+    **dict.fromkeys("we we're we'll we've our ours us ourselves".split(), "we"),
+    **dict.fromkeys("he he's he'll his him himself".split(), "he"),
+    **dict.fromkeys("she she's she'll her hers herself".split(), "she"),
+}
+_PERSON_WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
 _AR_LETTER = re.compile(r"[ء-ي]")
 _LATIN_LETTER = re.compile(r"[A-Za-z]")
 
@@ -115,7 +124,23 @@ def validate_llm_output(source: str, out: str) -> str | None:
         return "moved the words around"
     if _LIST_LINE.search(out) and not _LIST_LINE.search(format_lists(source)):
         return "made a list that was not dictated"
+    if not _CORRECTION_HINT.search(source) and _swapped_person(source, out):
+        return "swapped who is speaking or spoken to"
     return None
+
+
+def _people(text: str) -> Counter:
+    return Counter(_PERSON[w] for w in _PERSON_WORD.findall(text.lower()) if w in _PERSON)
+
+
+def _swapped_person(source: str, out: str) -> bool:
+    """True when one person was traded for another: "I have" became "you have", "him" became "me".
+
+    Dropping a repeated "I" or adding the "you" of "can you explain" is ordinary tidying and
+    passes; losing one person while gaining a different one changes who did what.
+    """
+    said, got = _people(source), _people(out)
+    return bool(said - got) and bool(got - said)
 
 
 def _kept_in_order(source: str, out: str) -> float:

@@ -86,6 +86,16 @@ def test_lookalike_words_are_fixed_from_context(heard, expected):
         "the cue ball is white",
         "Q3 results look good",
         "the I in team",
+        # an everyday word before a pronoun: the old rule made these "eye" / "eyes"
+        "the soup tastes good I hope you like it",
+        "the second one is fine",
+        "the top left is yellow",
+        "the one I want is blue",
+        "each I checked twice",
+        "that is right I think",
+        "the bottom right is red",
+        "I told her I would come",
+        "it was his I guess",
     ],
 )
 def test_lookalike_rules_leave_real_sentences_alone(text):
@@ -292,3 +302,44 @@ def test_everyday_words_are_not_learned_from_mid_sentence_capitals():
     assert candidate_terms("Can you do that? And then Zorblax. But maybe The plan works") == [
         "Zorblax"
     ]
+
+
+
+def _said(db, *raws: str) -> None:
+    from flow.store.history import HistoryStore
+
+    h = HistoryStore(db)
+    for raw in raws:
+        h.add(raw, raw, "notepad.exe")
+
+
+def test_a_learned_capital_stops_when_the_speech_model_writes_the_word_lowercase(db):
+    """A learned "Code" must not turn every "code" into "Code" when it is an everyday word."""
+    d = DictionaryStore(db)
+    d.add("Code", auto=True)
+    _said(db, "please check the code again", "the code is fine", "send the code now",
+          "I opened Code today")
+    d._regex = None
+    assert d.apply_replacements("look at the code")[0] == "look at the code"
+
+
+def test_a_learned_name_the_speech_model_never_writes_lowercase_keeps_its_capital(db):
+    d = DictionaryStore(db)
+    d.add("Zaynab", auto=True)
+    _said(db, "I met Zaynab today", "tell Zaynab hello")
+    d._regex = None
+    assert d.apply_replacements("say hi to zaynab")[0] == "say hi to Zaynab"
+
+
+def test_a_word_typed_in_by_hand_always_applies(db):
+    d = DictionaryStore(db)
+    d.add("Code")  # the user asked for it
+    _said(db, "please check the code again", "the code is fine", "send the code now")
+    d._regex = None
+    assert d.apply_replacements("look at the code")[0] == "look at the Code"
+
+
+def test_without_history_a_learned_word_applies_as_before(db):
+    d = DictionaryStore(db)
+    d.add("Zaynab", auto=True)
+    assert d.apply_replacements("say hi to zaynab")[0] == "say hi to Zaynab"
