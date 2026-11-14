@@ -720,6 +720,28 @@ def restore_sounds(holder: dict) -> None:
         threading.Thread(target=lambda: (worker.ducker.stop(), worker.ducker.recover()), daemon=True).start()
 
 
+def refresh_shortcut_icons() -> None:
+    """Shortcuts made by an older version keep showing its icon: point them at the current one."""
+    if sys.platform != "win32":
+        return
+    try:
+        from flow.ui.shortcuts import ensure_icon, update_icons
+
+        icons = (ensure_icon("app"), ensure_icon("stop"))  # drawn here: Qt needs the GUI thread
+
+        def work() -> None:
+            try:
+                changed = update_icons(icons=icons)
+                if changed:
+                    log.info("pointed %d shortcut(s) at the current icon", len(changed))
+            except OSError as e:
+                log.warning("could not update the shortcut icons: %s", e)
+
+        threading.Thread(target=work, name="shortcut-icons", daemon=True).start()
+    except Exception:  # noqa: BLE001 - an icon must never stop the app from starting
+        log.exception("shortcut icon check failed")
+
+
 def run_app(background: bool = False) -> int:
     setup_logging()
     qt_app = QApplication(sys.argv)
@@ -783,6 +805,7 @@ def run_app(background: bool = False) -> int:
     ctx.modelDownloadRequested.connect(lambda: events.put(DOWNLOAD))
 
     tray = Tray(qt_app.quit, hub.show_page)
+    refresh_shortcut_icons()
     ipc_server = start_ipc_server(lambda: hub.show_page("Home"))  # noqa: F841 - keep referenced
     tray.pause_toggled.connect(lambda paused: events.put(PAUSE if paused else RESUME))
     tray.copy_last_requested.connect(lambda: copy_last_dictation(holder))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import struct
 import subprocess
@@ -68,9 +69,24 @@ def read_shortcut(lnk: Path) -> tuple[str, str]:
 
 
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
-# Explorer caches icons by file path (including failures). Bump this when the icon files change
-# so shortcuts point at a new path and show the new icon instead of a stale blank one.
-ICON_VERSION = 2
+_ICON_STEM = {"app": "flow-app", "stop": "flow-stop"}
+# names earlier versions used; removed so only the current drawing is on disk
+_OLD_ICONS = {"app": ("flow.ico", "flow-v*.ico", "flow-app-*.ico"), "stop": ("flow-stop*.ico",)}
+
+_UPDATE_ICONS = r"""
+$sh = New-Object -ComObject WScript.Shell
+$pairs = @(
+  @((Join-Path $env:FL_DESK 'Flow Local.lnk'), $env:FL_APP),
+  @((Join-Path $env:FL_DESK 'Stop Flow Local.lnk'), $env:FL_STOP),
+  @((Join-Path $env:FL_MENU 'Flow Local.lnk'), $env:FL_APP)
+)
+foreach ($p in $pairs) {
+  if (Test-Path -LiteralPath $p[0]) {
+    $s = $sh.CreateShortcut($p[0])
+    if ($s.IconLocation -ne ($p[1] + ',0')) { $s.IconLocation = $p[1]; $s.Save(); $p[0] }
+  }
+}
+"""
 
 
 def build_ico(images: dict[int, bytes]) -> bytes:
@@ -114,33 +130,67 @@ def _dib_bytes(icon, size: int) -> bytes:  # noqa: ANN001
     return header + pixels + bytes(mask_row * size)  # AND mask all zero: the alpha channel rules
 
 
+def _icon_bytes(kind: str) -> bytes:
+    from PySide6.QtGui import QGuiApplication
+
+    from flow.ui.tray import make_icon, make_stop_icon
+
+    if QGuiApplication.instance() is None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _app = QGuiApplication(sys.argv)  # noqa: F841
+    icon = make_stop_icon(256) if kind == "stop" else make_icon(256)
+    return build_ico({s: _png_bytes(icon, s) if s >= 256 else _dib_bytes(icon, s) for s in ICON_SIZES})
+
+
+def icon_tag(kind: str = "app") -> str:
+    """A short fingerprint of the drawing. It is part of the file name: Explorer caches icons by
+    path, so a redrawn icon under the old name kept showing the old picture."""
+    return hashlib.sha1(_icon_bytes(kind)).hexdigest()[:8]
+
+
 def ensure_icon(kind: str = "app") -> str:
-    """Write a crisp multi-size icon ("app" = blue, "stop" = red) to %LOCALAPPDATA%\\FlowLocal.
+    """Write a crisp multi-size icon ("app" or "stop") to %LOCALAPPDATA%\\FlowLocal.
 
     Needs Qt. Returns the path, or an empty string if it could not be written.
     """
-    from PySide6.QtGui import QGuiApplication
-
     from flow.store.db import default_db_path
-    from flow.ui.tray import make_icon, make_stop_icon
 
-    folder = default_db_path().parent
-    stem = "flow-stop" if kind == "stop" else "flow"
-    path = folder / f"{stem}-v{ICON_VERSION}.ico"
-    for old in folder.glob(f"{stem}*.ico"):  # leftovers from earlier versions
-        if old != path:
-            old.unlink(missing_ok=True)
     try:
-        if QGuiApplication.instance() is None:
-            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-            _app = QGuiApplication(sys.argv)  # noqa: F841
-        icon = make_stop_icon(256) if kind == "stop" else make_icon(256)
-        path.write_bytes(
-            build_ico({s: _png_bytes(icon, s) if s >= 256 else _dib_bytes(icon, s) for s in ICON_SIZES})
-        )
+        data = _icon_bytes(kind)
+        folder = default_db_path().parent
+        path = folder / f"{_ICON_STEM[kind]}-{hashlib.sha1(data).hexdigest()[:8]}.ico"
+        for pattern in _OLD_ICONS[kind]:
+            for old in folder.glob(pattern):
+                if old != path:
+                    old.unlink(missing_ok=True)
+        if not path.exists() or path.read_bytes() != data:
+            path.write_bytes(data)
         return str(path)
     except Exception:  # noqa: BLE001 - a missing icon must not block the shortcut
         return ""
+
+
+def update_icons(
+    desktop: Path | None = None, start_menu: Path | None = None,
+    icons: tuple[str, str] | None = None,
+) -> list[Path]:  # fmt: skip
+    """Point the shortcuts the user already has at the current icon files.
+
+    Creates nothing: a shortcut the user deleted stays deleted. Returns the shortcuts it changed.
+    Pass ``icons`` (from ensure_icon on the GUI thread) to run the rest on a worker thread.
+    """
+    app, stop = icons or (ensure_icon("app"), ensure_icon("stop"))  # Qt: main thread
+    if not (app and stop):
+        return []
+    out = _powershell(
+        _UPDATE_ICONS,
+        FL_DESK=str(desktop or desktop_dir()), FL_MENU=str(start_menu or start_menu_dir()),
+        FL_APP=app, FL_STOP=stop,
+    )  # fmt: skip
+    changed = [Path(line.strip()) for line in out.splitlines() if line.strip()]
+    if changed:
+        refresh_shell_icons()
+    return changed
 
 
 def start_menu_dir() -> Path:

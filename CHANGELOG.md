@@ -3,6 +3,13 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.12.2 (not released yet)
+
+- Fixed: the desktop and Start-menu shortcuts kept the old blue icon after the new look. The icon
+  file was only drawn when the shortcuts were made, under a name that never changed, so Windows
+  kept showing its cached picture. The file name now follows the drawing, and at start the app
+  points the shortcuts you already have at the current icon (it never creates ones you deleted).
+
 ## 0.12.1 (not released yet)
 
 - Fixed: "the one I want" could become "the one eye want", and "top left is" "top left eyes". The
