@@ -165,3 +165,80 @@ def test_bar_can_be_pinned_to_a_monitor_by_name(qtbot):
     assert second.isVisible() and second.state == "recording" and not first.isVisible()
     g.set_mode("screen:Gone Monitor")  # unplugged: falls back to the main display
     assert not (first.isVisible() and second.isVisible())
+
+
+# -- the bar stays put: Windows can hide, move or demote it while nothing is being dictated ------
+def test_a_bar_that_windows_hid_comes_back(qtbot, two_screens):
+    g = make_group(two_screens)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    first = g.bars[0]
+    first.hide()  # what a monitor going to sleep and waking up can leave behind
+    assert g.keep_shown() == [first]
+    assert first.isVisible() and first.state == "idle"
+    assert g.keep_shown() == []  # all fine now: nothing to repair
+
+
+def test_a_bar_follows_its_monitor_when_the_monitor_changes_size(qtbot, two_screens):
+    g = make_group(two_screens)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    two_screens[1].rect = QRect(1920, 0, 2560, 1400)  # resolution changed while idle
+    g.keep_shown()
+    bar = g.bars[1]
+    assert abs(bar.geometry().center().x() - two_screens[1].rect.center().x()) <= 1
+    assert bar.geometry().bottom() <= two_screens[1].rect.bottom() + 1
+
+
+def test_bars_hidden_on_purpose_stay_hidden(qtbot, two_screens, monkeypatch):
+    import flow.ui.flowbar as fb
+
+    monkeypatch.setattr(fb, "screen_under_cursor", lambda: two_screens[1])
+    g = make_group(two_screens, "active")
+    for b in g.bars:
+        qtbot.addWidget(b)
+    g.keep_shown()
+    assert not g.bars[0].isVisible() and g.bars[1].isVisible()
+
+
+def test_the_check_does_not_interrupt_a_dictation(qtbot, two_screens):
+    g = make_group(two_screens)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    g.set_state("recording")
+    g.push_level(0.2)
+    levels = list(g.bars[0]._levels)
+    g.keep_shown()
+    assert all(b.state == "recording" for b in g.bars)
+    assert list(g.bars[0]._levels) == levels  # the wave is not reset
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows z-order")
+def test_a_bar_that_lost_stay_on_top_gets_it_back():
+    """Needs a real window handle, so it runs in a child process on the real Windows platform."""
+    import os
+    import subprocess
+    import sys
+
+    code = "\n".join([
+        "import ctypes, sys",
+        "from PySide6.QtWidgets import QApplication",
+        "app = QApplication([])",
+        "from flow.ui.flowbar import FlowBarGroup",
+        "g = FlowBarGroup('primary')",
+        "app.processEvents()",
+        "bar = [b for b in g.bars if b.isVisible()][0]",
+        "assert bar.is_on_top(), 'shown on top'",
+        "assert g.keep_shown() == [], 'nothing to repair at first'",
+        "u = ctypes.WinDLL('user32')",
+        "u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p]"
+        " + [ctypes.c_int] * 4 + [ctypes.c_uint]",
+        "u.SetWindowPos(int(bar.winId()), ctypes.c_void_p(-2), 0, 0, 0, 0, 0x13)",
+        "assert not bar.is_on_top(), 'demoted'",
+        "assert g.keep_shown() == [bar], 'repaired'",
+        "assert bar.is_on_top(), 'back on top'",
+    ])
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stderr[-800:]

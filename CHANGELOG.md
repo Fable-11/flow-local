@@ -3,6 +3,13 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.12.3 (not released yet)
+
+- Fixed: the Flow Bar could vanish from a monitor while the app kept working. Sleep, wake, a monitor
+  switching off, a resolution change or another always-on-top window could hide it, move it or
+  push it under other windows, and an idle bar never checked again. Every two seconds each bar now
+  makes sure it is shown, in place, on top and drawn; a dictation in progress is not touched.
+
 ## 0.12.2 (not released yet)
 
 - Fixed: the desktop and Start-menu shortcuts kept the old blue icon after the new look. The icon
