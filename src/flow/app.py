@@ -37,6 +37,8 @@ from flow.hotkeys.bindings import (
     HANDSFREE_TOGGLE,
     PTT_START,
     PTT_STOP,
+    TRANSLATE_START,
+    TRANSLATE_STOP,
     HotkeyMachine,
 )
 from flow.hotkeys.winhook import HotkeyListener
@@ -58,6 +60,7 @@ from flow.store.snippets import SnippetStore
 from flow.store.suggestgate import SuggestionGate
 from flow.stt.engine import ModelNotDownloaded, SttEngine, choose_model
 from flow.stt.models import is_model_cached
+from flow.translate import TranslateError, translate
 from flow.ui.flowbar import FlowBarGroup
 from flow.ui.hub.context import HubContext
 from flow.ui.kit import TraceRecorder
@@ -132,6 +135,7 @@ class Worker:
         self.recording = False
         self.handsfree = False
         self.command_mode = False
+        self.translate_mode = False
         self.last_command: tuple[int, str, str] | None = None  # (hwnd, original, result)
         self.paused = False
         self.notice = ""  # persistent status shown on Home (e.g. model missing)
@@ -443,11 +447,12 @@ class Worker:
         emit = self.bridge.state.emit
         if self.paused and action not in (CANCEL, ABORT):
             return
-        starting = action in (PTT_START, COMMAND_START) or (
+        starting = action in (PTT_START, COMMAND_START, TRANSLATE_START) or (
             action == HANDSFREE_TOGGLE and not self.recording
         )
         stopping = (
-            action in (PTT_STOP, COMMAND_STOP, HANDSFREE_TOGGLE, BAR_CLICK) and self.recording
+            action in (PTT_STOP, COMMAND_STOP, TRANSLATE_STOP, HANDSFREE_TOGGLE, BAR_CLICK)
+            and self.recording
         )
         if starting and not self.recording:
             self._reload_in_background()
@@ -475,6 +480,7 @@ class Worker:
             self.recording = True
             self.handsfree = action == HANDSFREE_TOGGLE
             self.command_mode = action == COMMAND_START
+            self.translate_mode = action == TRANSLATE_START
             emit("command" if self.command_mode else "handsfree" if self.handsfree else "recording", "")
         elif stopping:
             time.sleep(TAIL_S)
@@ -488,7 +494,8 @@ class Worker:
             if self.command_mode:
                 self._finish_command(audio)
             else:
-                self._finish(audio)
+                target = self.get_settings().translate_to if self.translate_mode else None
+                self._finish(audio, translate_to=target)
         elif action in (CANCEL, ABORT) and self.recording:
             self.recorder.stop()
             self._unduck()
@@ -541,7 +548,7 @@ class Worker:
             log.exception("command failed")
             emit("error", "Something went wrong")
 
-    def _finish(self, audio) -> None:  # noqa: ANN001
+    def _finish(self, audio, translate_to: str | None = None) -> None:  # noqa: ANN001
         emit = self.bridge.state.emit
         s = self.get_settings()
         try:
@@ -572,17 +579,24 @@ class Worker:
             t_stt = time.perf_counter()
             app = get_active_app()
             result = self.processor.process(text, app.process, app.title)
+            final, kind, failed = result.text, result.kind, ""
+            if translate_to and kind == "text" and final:
+                try:
+                    done = translate(final, translate_to, getattr(self, "llm", None))
+                    final, kind = done.text, "translate" if done.translated else kind
+                except TranslateError as e:
+                    failed = str(e)  # what was said is pasted as it is, never lost
             t_clean = time.perf_counter()
-            if not result.text and not result.press_enter:
+            if not final and not result.press_enter:
                 emit("idle", "")
                 return
             # The text goes where the focus is NOW. Processing can take a moment, and the speaker may
             # have moved to another window or screen meanwhile (a search box, a chat): that is where
             # they want it, and the paste method, spacing and cursor reading must match that window.
             target = get_active_app()
-            out = result.text
+            out = final
             around = None
-            if result.kind == "text" and s.fit_to_text and not result.press_enter:
+            if kind in ("text", "translate") and s.fit_to_text and not result.press_enter:
                 around = read_around(target.process)
             if around is not None:  # we know what is next to the cursor
                 out = fit_to_context(out, around.before, around.after)
@@ -598,17 +612,20 @@ class Worker:
                 self.spacing.record(target.hwnd, out)
             if result.press_enter:
                 winapi.chord([winapi.VK_RETURN])
-            if result.text:
-                self.last_dictation = result.text
-                self._record(text, result.text, app.process, result.kind, lang, len(audio) / 16000)
+            if final:
+                self.last_dictation = final
+                self._record(text, final, app.process, kind, lang, len(audio) / 16000)
             now = time.perf_counter()
             # sizes and timings only: what was said is kept in history alone, which the user controls
             log.info(
                 "[%s] %d words -> %d words (%s, %.2fs: speech %.2f, cleanup %.2f, insert %.2f, %s)",
-                lang, count_words(text), count_words(result.text), result.kind, now - t0,
+                lang, count_words(text), count_words(final), kind, now - t0,
                 t_stt - t0, t_clean - t_stt, now - t_clean, app.process,
             )
-            emit("done", words_label(result.text))
+            if failed:
+                emit("error", f"{failed}: pasted as said")
+            else:
+                emit("done", words_label(final))
             if result.suggestion:
                 self.bridge.wordSuggested.emit(result.suggestion)
             self._touch()

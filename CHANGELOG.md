@@ -3,6 +3,14 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.13.0 (not released yet)
+
+- New: translate while you dictate. Hold Ctrl+Win+Shift, speak in Arabic or English, let go: the
+  text is pasted in English, or in Arabic if you choose that in Settings > Shortcuts. It runs on the
+  local AI model, so nothing leaves your PC. A dictated request ("write me a function") is
+  translated, never carried out. If the AI is not running, your own words are pasted and the Flow
+  Bar says so. The shortcut can be changed like the others, and Home shows how it works.
+
 ## 0.12.4 (not released yet)
 
 - Fixed: on a short or unclear recording the speech model could write back part of your dictionary

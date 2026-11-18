@@ -177,3 +177,13 @@ def test_the_average_sits_in_the_legend_where_no_bar_can_cover_it():
     chart = WeekChart()
     chart.set_days([(date(2026, 3, 2), 900, 0)], average=872)
     assert ("Your average 872", "dashed") in chart.legend()
+
+
+def test_every_story_step_has_a_drawing_in_both_themes():
+    from flow.ui.kit import ART, STORIES, STORY_ART
+
+    for story, lines in STORIES.items():
+        art = STORY_ART.get(story, story)
+        for step in range(len(lines)):
+            for look in ("dark", "light"):
+                assert (ART / f"story-{art}-{step}-{look}.png").exists(), (story, step, look)

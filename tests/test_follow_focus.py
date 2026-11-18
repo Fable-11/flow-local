@@ -47,3 +47,38 @@ def test_text_is_never_withheld_because_the_window_changed(monkeypatch):
     w._finish(speechlike(peak=0.4, noise_rms=0.0005))
     assert pasted == ["hello there my friend"]
     assert not any(s == "error" for s, _t in states)
+
+
+def _translate_run(monkeypatch, translator):
+    w, states, _heard = _worker(monkeypatch)
+    pasted, recorded = [], []
+    monkeypatch.setattr(app_mod, "get_active_app", lambda: window("claude.exe", 1))
+    monkeypatch.setattr(app_mod, "paste_text", lambda text, *a, **k: pasted.append(text))
+    monkeypatch.setattr(app_mod, "read_around", lambda process: None)
+    monkeypatch.setattr(app_mod, "translate", translator)
+    w._record = lambda raw, final, app, kind, *a: recorded.append((final, kind))
+    w._finish(speechlike(peak=0.4, noise_rms=0.0005), translate_to="ar")
+    return pasted, recorded, states
+
+
+def test_the_translation_is_what_gets_pasted_and_kept(monkeypatch):
+    from flow.translate import Translation
+
+    pasted, recorded, states = _translate_run(
+        monkeypatch, lambda text, target, llm: Translation("مرحبا يا صديقي", True)
+    )
+    assert pasted[-1].endswith("مرحبا يا صديقي")
+    assert recorded == [("مرحبا يا صديقي", "translate")]
+    assert states[-1][0] == "done"
+
+
+def test_a_failed_translation_still_pastes_what_was_said(monkeypatch):
+    from flow.translate import TranslateError
+
+    def broken(text, target, llm):
+        raise TranslateError("The AI model did not respond")
+
+    pasted, recorded, states = _translate_run(monkeypatch, broken)
+    assert pasted == ["hello there my friend"]  # your words are never lost
+    assert recorded == [("hello there my friend", "text")]
+    assert states[-1] == ("error", "The AI model did not respond: pasted as said")

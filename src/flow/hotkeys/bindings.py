@@ -14,6 +14,8 @@ PTT_START = "ptt_start"
 PTT_STOP = "ptt_stop"
 COMMAND_START = "command_start"
 COMMAND_STOP = "command_stop"
+TRANSLATE_START = "translate_start"
+TRANSLATE_STOP = "translate_stop"
 HANDSFREE_TOGGLE = "handsfree_toggle"
 CANCEL = "cancel"  # the user pressed Esc: stop, discard the audio, play the stop cue
 # A recording that is dropped silently because the shortcut turned into something else (a longer
@@ -26,11 +28,16 @@ DEFAULT_BINDINGS: dict[str, str] = {
     "push_to_talk": "ctrl+win",
     "hands_free": "ctrl+win+space",
     "command": "ctrl+win+alt",
+    "translate": "ctrl+win+shift",
     "fix_last": "ctrl+win+f",
 }
 CANCEL_KEY = "esc"
 
-HOLD_ACTIONS = {"push_to_talk": (PTT_START, PTT_STOP), "command": (COMMAND_START, COMMAND_STOP)}
+HOLD_ACTIONS = {
+    "push_to_talk": (PTT_START, PTT_STOP),
+    "command": (COMMAND_START, COMMAND_STOP),
+    "translate": (TRANSLATE_START, TRANSLATE_STOP),
+}
 PRESS_ACTIONS = {"hands_free": HANDSFREE_TOGGLE, "fix_last": FIX_LAST}
 
 _ALIASES = {"control": "ctrl", "windows": "win", "meta": "win", "super": "win", "escape": "esc"}

@@ -52,7 +52,13 @@ from flow.ui.kit import (
 
 ID_ROLE = Qt.ItemDataRole.UserRole
 HOVER_REST_MS = 250  # how long the pointer rests on a shortcut before its story plays
-STORY_OF = {"push_to_talk": "push", "hands_free": "hands", "command": "command", "fix_last": "fix"}
+STORY_OF = {
+    "push_to_talk": "push",
+    "hands_free": "hands",
+    "command": "command",
+    "translate": "translate",
+    "fix_last": "fix",
+}
 
 
 def format_time(ts: datetime, today: date | None = None) -> str:

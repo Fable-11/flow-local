@@ -57,6 +57,7 @@ BINDING_LABELS = {
     "push_to_talk": "Push-to-talk (hold)",
     "hands_free": "Hands-free (toggle)",
     "command": "Command Mode (hold)",
+    "translate": "Translate while dictating (hold)",
     "fix_last": "Fix last word",
 }
 SETTINGS_KEY = "settings"
@@ -84,6 +85,7 @@ class Settings:
     mic_device: str | None = None  # device name; None = system default
     bindings: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BINDINGS))
     double_tap: bool = True
+    translate_to: str = "en"  # the translate shortcut pastes in this language: en or ar
     history_enabled: bool = True
     history_days: int = 0  # 0 = keep forever
     launch_at_startup: bool = False
@@ -138,6 +140,8 @@ def settings_from_dict(data: dict) -> Settings:
         s.memory_mode = "balanced"
     if s.stt_precision not in PRECISIONS:
         s.stt_precision = "auto"
+    if s.translate_to not in ("en", "ar"):
+        s.translate_to = "en"
     # keep only known, parseable bindings; fill gaps with defaults
     clean = dict(DEFAULT_BINDINGS)
     for name, chord in s.bindings.items():

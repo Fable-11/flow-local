@@ -75,6 +75,7 @@ Optional but recommended: [Ollama](https://ollama.com) for smarter cleanup and C
 | Links, symbols, dictionary, languages | yes | yes |
 | Smarter wording clean-up and tone per app | yes | no |
 | Command Mode (edit selected text by voice) | yes | no |
+| Translate while dictating | yes | no (your words are pasted as said) |
 
 ```powershell
 winget install Ollama.Ollama
@@ -132,6 +133,7 @@ All shortcuts can be changed in Settings > Shortcuts (type them or press **Recor
 | Push-to-talk | hold **Ctrl+Win** | Speak while holding, text is inserted on release |
 | Hands-free | **Ctrl+Win+Space** (or double-tap Ctrl+Win) | Starts recording; press again to stop |
 | Command Mode | hold **Ctrl+Win+Alt** | Edit the selected text by voice |
+| Translate | hold **Ctrl+Win+Shift** | Speak in Arabic or English, the text is pasted in the other language you chose |
 | Fix last word | **Ctrl+Win+F** | Teach the dictionary from a correction |
 | Cancel | **Esc** | Discards the current dictation, nothing is inserted |
 
@@ -142,6 +144,8 @@ The Flow Bar at the bottom of the screen shows what is happening: a waveform whi
 **Dictation.** Hold the shortcut, speak naturally, release. Filler words ("um", "uh", "يعني") are removed, self-corrections are resolved ("meet at 3, no wait, 4" becomes "meet at 4"), punctuation and capitalization are added, and spoken lists become numbered lists. Say "new line" or "new paragraph" (or "سطر جديد" / "فقرة جديدة") for line breaks, and "question mark", "comma", and at the end "period" for punctuation.
 
 **Command Mode.** Select text in any app (not in terminals), hold Ctrl+Win+Alt and say what to do: "make this more formal", "translate to Arabic", "turn into bullets", "summarize in one sentence". The selection is replaced. Press **Ctrl+Z** in the app to undo.
+
+**Translate while dictating.** Hold Ctrl+Win+Shift and speak in Arabic or English: the text is pasted in English (or in Arabic, chosen in Settings > Shortcuts > Translate into). What you say is treated as text to translate, never as an instruction, so "write me a function" is pasted as that request in the other language. It uses the local AI model; if that is not running, your own words are pasted and the Flow Bar says so. Text already in the chosen language is pasted as it is.
 
 **Dictionary.** Add names and jargon ("Kubernetes", "NASA", "faster-whisper"). Starred words get priority. Optionally add a *spoken form* ("cuber nettys") that is replaced by the written word. The dictionary is sent to Whisper as a prompt and to the cleanup model as a glossary. Import and export JSON or CSV. The dictionary also learns on its own: a name or term that shows up in three separate dictations is added automatically (shown in grey, delete it and it never returns), recently used words go first, and learned words you stop using fade out after 90 days. Only single words are stored, never your sentences. In **Settings > Cleanup > Learn new words** you choose how: *add automatically* (default), *ask me first* (a small prompt on the Flow Bar with **Add** and a cross, gone after 10 seconds), *only list suggestions in the app* (nothing appears on the bar; see the Dictionary page), or *do not learn*. The prompt is deliberately rare: at most 3 a day, at least 10 minutes apart, longer pauses each time you ignore one, and a word you dismiss with the cross is never offered again. It only offers a word after it showed up in three separate dictations, so a word you stumble over differently each time is never offered.
 

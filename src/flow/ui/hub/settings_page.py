@@ -322,6 +322,21 @@ class SettingsPage(QWidget):
             rec.clicked.connect(lambda _=False, n=name: self._start_record(n))
             self.chord_edits[name], self.record_buttons[name] = edit, rec
             panel.add_row(label, control=hbox(edit, rec))
+        self.translate_to = self._combo_width(QComboBox())
+        for key, label in (("en", "English"), ("ar", "Arabic")):
+            self.translate_to.addItem(label, key)
+        self.translate_to.setCurrentIndex(
+            max(0, self.translate_to.findData(self.ctx.settings.translate_to))
+        )
+        self.translate_to.currentIndexChanged.connect(
+            lambda _i: self.ctx.update(translate_to=self.translate_to.currentData())
+        )
+        panel.add_row(
+            "Translate into",
+            "Hold the translate shortcut and speak in either language: the text is pasted in this "
+            "one. Uses the local AI model; if it is not running, your words are pasted as said.",
+            self.translate_to,
+        )
         self.double_tap = Toggle()
         self.double_tap.setChecked(self.ctx.settings.double_tap)
         self.double_tap.toggled.connect(lambda v: self.ctx.update(double_tap=v))

@@ -391,3 +391,12 @@ def test_resting_the_pointer_on_a_shortcut_previews_its_story(ctx, qtbot):
     page.story_rows["push_to_talk"].left.emit()  # moved on before the delay: no change
     qtbot.wait(400)
     assert page.story.story == "command"
+
+
+def test_settings_choose_the_translation_language(ctx, qtbot):
+    page = SettingsPage(ctx)
+    qtbot.addWidget(page)
+    assert page.translate_to.currentData() == "en"  # English by default
+    page.translate_to.setCurrentIndex(page.translate_to.findData("ar"))
+    assert ctx.settings.translate_to == "ar"
+    assert "translate" in page.chord_edits  # its shortcut can be changed like the others

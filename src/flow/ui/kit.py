@@ -610,6 +610,11 @@ STORIES: dict[str, list[str]] = {
         "Let go: the AI rewrites the selection",
         "The selection is replaced. Ctrl+Z undoes it",
     ],
+    "translate": [
+        "Hold {keys} and speak, in Arabic or English",
+        "Let go: the AI puts it into the language you chose",
+        "The translation lands where your cursor is",
+    ],
     "fix": [
         "Type the right word over the wrong one and select it",
         "Press {keys}",
@@ -617,6 +622,7 @@ STORIES: dict[str, list[str]] = {
     ],
 }
 STORY_HOLD_MS = 1600  # each step stays this long: time to read its line
+STORY_ART = {"translate": "push"}  # stories that reuse another story's drawings
 
 
 class StoryPlayer(QWidget):
@@ -654,7 +660,7 @@ class StoryPlayer(QWidget):
 
     # frames -------------------------------------------------------------------------------
     def _frame(self, story: str, step: int) -> QPixmap:
-        key = f"{story}-{step}"
+        key = f"{STORY_ART.get(story, story)}-{step}"
         if key not in self._art:
             name = "dark" if current_palette() is DARK else "light"
             self._art[key] = QPixmap(str(ART / f"story-{key}-{name}.png"))
