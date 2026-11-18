@@ -622,7 +622,6 @@ STORIES: dict[str, list[str]] = {
     ],
 }
 STORY_HOLD_MS = 1600  # each step stays this long: time to read its line
-STORY_ART = {"translate": "push"}  # stories that reuse another story's drawings
 
 
 class StoryPlayer(QWidget):
@@ -660,7 +659,7 @@ class StoryPlayer(QWidget):
 
     # frames -------------------------------------------------------------------------------
     def _frame(self, story: str, step: int) -> QPixmap:
-        key = f"{STORY_ART.get(story, story)}-{step}"
+        key = f"{story}-{step}"
         if key not in self._art:
             name = "dark" if current_palette() is DARK else "light"
             self._art[key] = QPixmap(str(ART / f"story-{key}-{name}.png"))
