@@ -239,6 +239,38 @@ def choose_language(preferred: str | None, share_en: float) -> tuple[str, bool]:
     return lean, LANG_UNSURE < share_en < 1 - LANG_UNSURE
 
 
+ECHO_SHARE = 0.9  # nearly every word is a dictionary entry
+ECHO_RUN = 3  # this many entries in the list's own order are a reading of the list
+ECHO_LOOP = 3  # one entry this many times is Whisper looping, not a person repeating it
+ECHO_SHORT = 30  # a piece this short left hanging on a comma is the list's own tail
+
+
+def prompt_echo(text: str, prompt: str | None) -> bool:
+    """Whether Whisper read the dictionary prompt back instead of hearing speech.
+
+    The prompt is the list joined with ", " and Whisper continues it in that shape: a looped
+    entry, a short piece left on the comma, or 3+ entries in the list's order. Using dictionary
+    words is not enough: people say them ("Python, PDF"), so the shape must match as well.
+    """
+    if not text or not prompt:
+        return False
+    words = _normal(text).split()
+    terms = [_normal(t) for t in prompt.split(",") if _normal(t)]
+    vocab = {w for t in terms for w in t.split()}
+    unique = set(words)
+    if not words or sum(w in vocab for w in unique) / len(unique) < ECHO_SHARE:
+        return False
+    if max(words.count(w) for w in unique) >= ECHO_LOOP:
+        return True
+    if text.rstrip().endswith(",") and len(" ".join(words)) <= ECHO_SHORT:
+        return True
+    parts = [_normal(p) for p in text.split(",") if _normal(p)]
+    for start in range(len(terms) - ECHO_RUN + 1):
+        if len(parts) >= ECHO_RUN and parts == terms[start : start + len(parts)]:
+            return True
+    return False
+
+
 def build_initial_prompt(words: list[str], limit_chars: int = 400) -> str | None:
     """Join dictionary words (priority first) into a Whisper initial_prompt."""
     out: list[str] = []
@@ -398,6 +430,9 @@ class SttEngine:
         )
         segs = list(segments)
         text = " ".join(s.text.strip() for s in segs).strip()
+        if prompt_echo(text, prompt):
+            log.info("speech model read the dictionary list back; decoding again without it")
+            return self._decode(chunk, lang, None, quiet, share)
         quality = segment_quality(segs)
         if self._noisy and len(text.split()) <= DOUBT_WORDS and quality < DOUBT_BELOW:
             text = ""  # room noise read as "Thank you." or "You": nothing was said

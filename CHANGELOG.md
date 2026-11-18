@@ -3,6 +3,12 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.12.4 (not released yet)
+
+- Fixed: on a short or unclear recording the speech model could write back part of your dictionary
+  list ("Python, PDF, PDF, PDF,") instead of what you said. When the text has the shape of that
+  list, the recording is read again without the list, so your real words still come through.
+
 ## 0.12.3 (not released yet)
 
 - Fixed: the Flow Bar could vanish from a monitor while the app kept working. Sleep, wake, a monitor
