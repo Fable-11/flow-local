@@ -400,3 +400,34 @@ def test_settings_choose_the_translation_language(ctx, qtbot):
     page.translate_to.setCurrentIndex(page.translate_to.findData("ar"))
     assert ctx.settings.translate_to == "ar"
     assert "translate" in page.chord_edits  # its shortcut can be changed like the others
+
+
+def test_home_fix_a_word_corrects_the_dictation_and_remembers_it(ctx, qtbot, monkeypatch):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    item = ctx.history.add("the design looks implacable now", "The design looks implacable now.")
+    ctx.historyChanged.emit()
+    page.table.selectRow(0)
+    asked = []
+    monkeypatch.setattr(
+        page, "_confirm_fix", lambda heard, correct: asked.append((heard, correct)) or True
+    )
+    assert page.fix_selected("impeccable") is True
+    assert asked == [("implacable", "impeccable")]  # you see the pair before anything changes
+    assert ctx.history.get(item).final == "The design looks impeccable now."
+    entry = next(e for e in ctx.dictionary.list() if e.written == "impeccable")
+    assert entry.spoken == "implacable" and not entry.auto
+
+
+def test_home_fix_a_word_changes_nothing_when_declined_or_not_found(ctx, qtbot, monkeypatch):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    item = ctx.history.add("open the second file", "Open the second file.")
+    ctx.historyChanged.emit()
+    page.table.selectRow(0)
+    monkeypatch.setattr(page, "_confirm_fix", lambda heard, correct: False)
+    monkeypatch.setattr(page, "_tell", lambda text: None)
+    assert page.fix_selected("third") is False  # declined
+    assert page.fix_selected("Open") is False  # already written that way
+    assert ctx.history.get(item).final == "Open the second file."
+    assert ctx.dictionary.list() == []

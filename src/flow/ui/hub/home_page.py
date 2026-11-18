@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from flow.cleanup.rules import clean_rules
 from flow.config import BINDING_LABELS
+from flow.fixlast import apply_fix, suggest_fix
 from flow.insert.fit import has_arabic
 from flow.store.history import compute_today
 from flow.ui.hub.context import HubContext
@@ -221,11 +223,14 @@ class HomePage(QWidget):
         self.copy_btn.clicked.connect(self.copy_selected)
         self.rerun_btn = button("Re-run cleanup")
         self.rerun_btn.clicked.connect(self.rerun_selected)
+        self.fix_btn = button("Fix a word")
+        self.fix_btn.setToolTip("Type the word it should have written; it is fixed here and remembered")
+        self.fix_btn.clicked.connect(lambda: self.fix_selected())
         self.delete_btn = button("Delete", "danger")
         self.delete_btn.clicked.connect(self.delete_selected)
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        for b in (self.copy_btn, self.rerun_btn, self.delete_btn):
+        for b in (self.copy_btn, self.rerun_btn, self.fix_btn, self.delete_btn):
             actions.addWidget(b)
         actions.addStretch(1)
         lay.addLayout(actions)
@@ -336,7 +341,7 @@ class HomePage(QWidget):
         searching = bool(self.search.text())
         self.empty_note.setVisible(empty and not searching)
         self.table.setVisible(not empty or searching)
-        for b in (self.copy_btn, self.rerun_btn, self.delete_btn):
+        for b in (self.copy_btn, self.rerun_btn, self.fix_btn, self.delete_btn):
             b.setEnabled(not empty)
 
     def selected_id(self) -> int | None:
@@ -364,6 +369,44 @@ class HomePage(QWidget):
             self.ctx.history.update_final(item.id, new)
             self.refresh()
         return new
+
+    def fix_selected(self, correct: str | None = None) -> bool:
+        """Fix a misheard word in the selected dictation and teach it to the dictionary.
+
+        You type only the right word; the most similar word in the dictation is found and shown
+        for a yes before anything changes.
+        """
+        item = self.ctx.history.get(self.selected_id() or -1)
+        if not item:
+            return False
+        if correct is None:
+            correct, ok = QInputDialog.getText(
+                self, "Fix a word", "What should it have written? (up to three words)"
+            )
+            if not ok:
+                return False
+        fix = suggest_fix(item.final, correct or "")
+        if fix is None:
+            self._tell("That is already written that way, or no word in this dictation is close.")
+            return False
+        if not self._confirm_fix(fix.heard, fix.correct):
+            return False
+        self.ctx.history.update_final(item.id, apply_fix(item.final, fix))
+        self.ctx.dictionary.add(fix.correct, fix.spoken)
+        self.refresh()
+        return True
+
+    def _confirm_fix(self, heard: str, correct: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Fix a word",
+            f"Change “{heard}” to “{correct}” here, and write "
+            f"“{correct}” next time you say it?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _tell(self, text: str) -> None:
+        QMessageBox.information(self, "Fix a word", text)
 
     def delete_selected(self) -> None:
         item_id = self.selected_id()

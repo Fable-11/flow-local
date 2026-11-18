@@ -3,6 +3,12 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.14.0 (not released yet)
+
+- New: "Fix a word" under the dictations on Home. Select a dictation, click it and type only the
+  word it should have written ("impeccable"). Flow Local finds the word it misheard, shows you the
+  pair, and after your yes fixes that dictation and writes the right word next time you say it.
+
 ## 0.13.1 (not released yet)
 
 - Fixed: the AI cleanup could drop a "not", "never" or "don't" (or Arabic "ما", "لا", "ليس") and

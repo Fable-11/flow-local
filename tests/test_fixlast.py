@@ -37,3 +37,22 @@ def test_arabic_correction():
 def test_punctuation_is_ignored():
     s = suggest_fix("Meet me at the cuber nettys, please.", "Kubernetes.")
     assert s.correct == "Kubernetes" and s.heard == "cuber nettys"
+
+
+# -- fixing a word in a saved dictation ------------------------------------------------------
+def test_apply_fix_swaps_only_the_misheard_word():
+    from flow.fixlast import FixSuggestion, apply_fix
+
+    fix = FixSuggestion("implacable", "impeccable")
+    assert apply_fix("The layout looks implacable now.", fix) == "The layout looks impeccable now."
+    # whole words only, and only the first time it appears
+    fix = FixSuggestion("slight", "slide")
+    assert apply_fix("A slightly slight change, slight.", fix) == "A slightly slide change, slight."
+    assert apply_fix("Nothing to change here.", fix) == "Nothing to change here."
+
+
+def test_apply_fix_works_on_a_span_and_ignores_case():
+    from flow.fixlast import FixSuggestion, apply_fix
+
+    fix = FixSuggestion("bit staffing", "bit stuffing")
+    assert apply_fix("Explain Bit staffing again.", fix) == "Explain bit stuffing again."
