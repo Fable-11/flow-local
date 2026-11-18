@@ -277,3 +277,58 @@ def test_grammar_fixes_that_touch_pronouns_are_kept():
     ]
     for source, out in ok:
         assert validate_llm_output(source, out) is None, source
+
+
+# -- a dropped "not" or "never" turns the meaning around --------------------------------------
+NEGATION_DROPPED = "dropped a not or never"
+
+
+@pytest.mark.parametrize(
+    ("source", "out"),
+    [
+        ("i do not want you to change the second file", "I do want you to change the second file."),
+        ("you should never push the main branch without asking me",
+         "You should push the main branch without asking me."),
+        ("it is not working when i click the button", "It is working when I click the button."),
+        ("i don't think we need this function anymore", "I think we need this function anymore."),
+        ("how does the layout look not write me a long summary", "How does the layout look?"),
+        ("انا ما ابغى اغير الملف الثاني", "انا ابغى اغير الملف الثاني"),
+        ("هذا الحل لا يعمل على الويندوز", "هذا الحل يعمل على الويندوز"),
+    ],
+)
+def test_a_cleanup_that_drops_a_negation_is_rejected(source, out):
+    assert validate_llm_output(source, out) == NEGATION_DROPPED
+
+
+@pytest.mark.parametrize(
+    ("source", "out"),
+    [
+        ("i do not want you to change the second file",
+         "I don't want you to change the second file."),
+        ("we can not use the old version", "We cannot use the old version."),
+        ("i don't want the red one", "I do not want the red one."),
+        ("the blue button is not not a problem", "The blue button is not a problem."),  # a stutter
+        ("is the file missing or is it in another folder or not",
+         "Is the file missing, or is it in another folder?"),
+        ("i don't i mean i do want the green one", "I do want the green one."),  # a correction
+        ("i like swimming with my brother not swimming i mean running",
+         "I like running with my brother."),
+        ("it never works on monday", "It never works on Monday."),
+        # spoken self-corrections without "I mean"
+        ("we use office 2019, no, office 2021 on every lab machine",
+         "We use Office 2021 on every lab machine."),
+        ("open the slide fifteen, not fifteen, sixteen and read it",
+         "Open slide sixteen and read it."),
+        ("show me the nested loop, well not nested, a single loop example",
+         "Show me a single loop example."),
+    ],
+)
+def test_negations_that_are_kept_or_rightly_removed_pass(source, out):
+    assert validate_llm_output(source, out) is None
+
+
+def test_not_before_a_small_word_is_still_a_negation():
+    source = "give me a quiz with a short answer and not a long essay this time"
+    assert validate_llm_output(source, "Give me a quiz with a short answer this time.") == (
+        NEGATION_DROPPED
+    )

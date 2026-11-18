@@ -3,6 +3,13 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.13.1 (not released yet)
+
+- Fixed: the AI cleanup could drop a "not", "never" or "don't" (or Arabic "ما", "لا", "ليس") and
+  say the opposite of what you meant ("I do not want you to change it" became "I do want you to
+  change it"). Such a cleanup is now rejected and your own words are kept. Spoken self-corrections
+  ("Office 2019, no, Office 2021", "slide 15, not 15") and stutters ("not not") are still tidied.
+
 ## 0.13.0 (not released yet)
 
 - New: translate while you dictate. Hold Ctrl+Win+Shift, speak in Arabic or English, let go: the

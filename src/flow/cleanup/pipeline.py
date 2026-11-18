@@ -126,7 +126,44 @@ def validate_llm_output(source: str, out: str) -> str | None:
         return "made a list that was not dictated"
     if not _CORRECTION_HINT.search(source) and _swapped_person(source, out):
         return "swapped who is speaking or spoken to"
+    if not _CORRECTION_HINT.search(source) and _dropped_negation(source, out):
+        return "dropped a not or never"
     return None
+
+
+# Words that turn a sentence around. A cleanup that loses one says the opposite of what was said.
+_NEGATION = re.compile(
+    r"(?<![\w'])(?:not|never|no|nothing|nobody|none|neither|nor|without|cannot|\w+n't)(?![\w'])"
+    r"|(?<!\S)(?:ما|لا|مو|مب|لم|لن|ليس|ليست|مش|بدون)(?!\S)",
+    re.IGNORECASE,
+)
+_OR_NOT = re.compile(r"\bor\s+not\b", re.IGNORECASE)  # "is it done or not": a question
+_REPEATED = re.compile(r"\b(\w+(?:'\w+)?)(?:\W+\1\b)+", re.IGNORECASE)  # "not not"
+
+
+# A lone "no" or "not" between commas is the speaker stopping themself ("Windows 10, no, 11").
+_LONE = re.compile(r"(?:^|(?<=[,.;:?!]))\s*(?:no|not)\s*(?=[,.;:?!])", re.IGNORECASE)
+_NOT_WORD = re.compile(r"\bnot\s+(\w+)", re.IGNORECASE)
+CORRECTION_REACH = 6  # "not X" right after saying X is a correction ("slide 15, not 15")
+_SMALL_WORDS = frozenset(
+    "the and for but you our its his her all any one can was are this that".split()
+)
+
+
+def _negations(text: str) -> int:
+    text = text.replace("\u2019", "'")
+    text = _LONE.sub(" ", _REPEATED.sub(r"\1", _OR_NOT.sub(" ", text)))
+    count = len(_NEGATION.findall(text))
+    for m in _NOT_WORD.finditer(text):
+        before = re.findall(r"\w+", text[: m.start()].lower())[-CORRECTION_REACH:]
+        word = m.group(1).lower()
+        if word in before and (word.isdigit() or (len(word) > 2 and word not in _SMALL_WORDS)):
+            count -= 1
+    return count
+
+
+def _dropped_negation(source: str, out: str) -> bool:
+    return _negations(out) < _negations(source)
 
 
 def _people(text: str) -> Counter:
