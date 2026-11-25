@@ -352,3 +352,21 @@ def test_release_does_nothing_when_the_model_is_not_loaded(server):
 
 def test_release_never_fails_when_ollama_is_down():
     assert OllamaClient(host="http://127.0.0.1:1").release() is False
+
+
+
+def test_a_paused_model_is_not_woken_again(server, monkeypatch):
+    """After stepping out for a full video card, the model stays out for a while instead of being
+    reloaded after every dictation (load, release, load...)."""
+    import flow.cleanup.llm as llm_mod
+
+    clock = [1000.0]
+    monkeypatch.setattr(llm_mod.time, "monotonic", lambda: clock[0])
+    c = OllamaClient(host=server.url)
+    c.pause(600)
+    assert c.paused
+    server.last_payload = None
+    c.warm_in_background()
+    assert server.last_payload is None  # no load request while paused
+    clock[0] += 601
+    assert not c.paused

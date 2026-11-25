@@ -100,10 +100,22 @@ def test_the_ai_model_makes_room_before_the_speech_model_reloads(monkeypatch):
 
     w.engine = Engine()
     w.unloaded_for_idle = True
+    monkeypatch.setattr(app_mod, "gpu_free_mb", lambda: 900)  # too little room for speech
     w._reload_in_background()
     w._reload_thread and w._reload_thread.join(5)
     assert calls == ["release", "load speech"]
     assert w.engine.loaded
+
+
+def test_with_room_on_the_card_the_ai_model_stays_when_speech_loads(monkeypatch):
+    w, _states, _heard = _worker(monkeypatch)
+    calls = []
+    w.llm = SimpleNamespace(release=lambda: calls.append("release") or True)
+    monkeypatch.setattr(app_mod, "gpu_free_mb", lambda: 6000)
+    w._make_room_for_speech()
+    monkeypatch.setattr(app_mod, "gpu_free_mb", lambda: None)  # no NVIDIA card: speech on the CPU
+    w._make_room_for_speech()
+    assert calls == []
 
 
 def _gpu_worker(monkeypatch, free_mb):
@@ -115,6 +127,7 @@ def _gpu_worker(monkeypatch, free_mb):
         available=lambda: True,
         is_loaded=lambda: False,
         warm_in_background=lambda: calls.append("warm"),
+        pause=lambda s: calls.append(f"pause {s:.0f}"),
     )
     monkeypatch.setattr(app_mod, "gpu_free_mb", lambda: free_mb)
     return w, calls
@@ -125,7 +138,13 @@ def test_a_nearly_full_video_card_gives_the_speech_model_priority(monkeypatch):
     (a 15 s recording took 23 s). The AI model steps out; this dictation uses the rules."""
     w, calls = _gpu_worker(monkeypatch, 250)
     w._balance_gpu()
-    assert calls == ["release"]
+    assert calls == ["release", f"pause {app_mod.MEMORY_PAUSE_S}"]  # and it stays out a while
+
+
+def test_an_ordinary_desktop_with_both_models_loaded_is_not_full(monkeypatch):
+    w, calls = _gpu_worker(monkeypatch, 900)  # measured on the owner's PC with both loaded
+    w._balance_gpu()
+    assert "release" not in calls
 
 
 def test_with_room_on_the_card_the_ai_model_is_woken_as_before(monkeypatch):

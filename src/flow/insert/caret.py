@@ -100,11 +100,14 @@ class SystemIO:
         deadline = start + (COPY_TIMEOUT_S if timeout is None else timeout)
         while time.monotonic() < deadline:
             if clipboard.sequence_number() != holder.seq:
-                self._quickest = min(self._quickest, time.monotonic() - start)
+                took = time.monotonic() - start
                 time.sleep(0.02)  # let the app finish writing all formats
                 holder.seq = clipboard.sequence_number()
                 text = clipboard.get_text()
-                return None if text in (None, marker) else text
+                if text in (None, marker):
+                    return None  # something else touched the clipboard: no proof of speed
+                self._quickest = min(self._quickest, took)
+                return text
             time.sleep(0.008)
         return None
 

@@ -271,3 +271,22 @@ def test_an_app_not_yet_proven_quick_keeps_the_patient_second_look():
     editor = Unproven("Please check the file", 21)
     read_around("chrome.exe", editor)
     assert SLOW_COPY_TIMEOUT_S in editor.timeouts
+
+
+def test_only_a_real_copy_proves_an_app_quick(monkeypatch):
+    """A clipboard tool rewriting the clipboard at once must not make a slow app look quick."""
+    import flow.insert.caret as caret
+
+    io = caret.SystemIO()
+    io._holder = type("H", (), {"seq": 0})()
+    seqs = iter(range(1, 100))
+    monkeypatch.setattr(caret.clipboard, "set_text", lambda text: 0)
+    monkeypatch.setattr(caret.clipboard, "sequence_number", lambda: next(seqs))
+    monkeypatch.setattr(caret.winapi, "chord", lambda keys: None)
+    monkeypatch.setattr(caret.time, "sleep", lambda s: None)
+    monkeypatch.setattr(caret.clipboard, "get_text", lambda: None)  # nothing was really copied
+    assert io.copy() is None
+    assert not io.proven_quick
+    monkeypatch.setattr(caret.clipboard, "get_text", lambda: "abc")  # a real, quick copy
+    assert io.copy() == "abc"
+    assert io.proven_quick

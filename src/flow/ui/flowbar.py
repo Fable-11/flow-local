@@ -26,6 +26,7 @@ STATES = (
 SUGGEST_SECONDS = 10
 KEEP_SHOWN_MS = 2000  # how often the bars check that Windows still shows them
 REBUILD_EVERY_S = 60  # at most one rebuilt bar window a minute
+REBUILD_MAX_WAIT_S = 1800  # a reading that rebuilding never fixes is checked this rarely
 PILL_CONTRAST = 10  # the idle pill differs this much (RGB sum) from the screen beside it
 
 # (width, height) of the pill per state; error/loading widen to fit their text.
@@ -480,6 +481,8 @@ class FlowBarGroup(QObject):
         self.fullscreen_app = fullscreen_app
         self._blank: dict[int, int] = {}
         self._rebuilt_at = -1e9
+        self._rebuild_wait = REBUILD_EVERY_S
+        self._now = time.monotonic
         self.heals: list[str] = []  # what was done, for the log and the tests
         self._watch = QTimer(self)
         self._watch.setInterval(KEEP_SHOWN_MS)
@@ -560,6 +563,9 @@ class FlowBarGroup(QObject):
         drawn = self.looks_drawn(bar)
         if drawn is None or drawn:
             self._blank.pop(id(screen), None)
+            if drawn:  # the picture is there: a later failure starts from scratch
+                self._rebuild_wait = REBUILD_EVERY_S
+                self._rebuilt_at = -1e9
             return ""
         blank = self._blank[id(screen)] = self._blank.get(id(screen), 0) + 1
         if blank < 2:
@@ -572,9 +578,11 @@ class FlowBarGroup(QObject):
             bar.show()
             done = "hide and show"
         else:
-            if time.monotonic() - self._rebuilt_at < REBUILD_EVERY_S:
+            if self._now() - self._rebuilt_at < self._rebuild_wait:
                 return ""
-            self._rebuilt_at = time.monotonic()
+            if self._rebuilt_at > -1e9:  # the last rebuild did not help: look less often
+                self._rebuild_wait = min(self._rebuild_wait * 2, REBUILD_MAX_WAIT_S)
+            self._rebuilt_at = self._now()
             self._rebuild(screen, bar)
             self._blank.pop(id(screen), None)
             done = "rebuilt"

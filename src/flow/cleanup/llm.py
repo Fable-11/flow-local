@@ -53,6 +53,7 @@ class OllamaClient:
         self._warm_lock = threading.Lock()
         self._warming = False
         self.last_used = 0.0  # monotonic time of the last chat request
+        self._paused_until = 0.0  # no warm-up before this (stepped out for memory)
 
     # -- plumbing -----------------------------------------------------------------------
     def _request(self, path: str, payload: dict | None, timeout: float) -> dict:
@@ -94,8 +95,19 @@ class OllamaClient:
         names = {m.get("name", "") for m in running} | {m.get("model", "") for m in running}
         return model in names or (":" not in model and f"{model}:latest" in names)
 
+    def pause(self, seconds: float) -> None:
+        """Do not load the model again for ``seconds`` (it stepped out to free video memory)."""
+        self._paused_until = time.monotonic() + seconds
+
+    @property
+    def paused(self) -> bool:
+        return time.monotonic() < self._paused_until
+
     def warm_in_background(self) -> None:
-        """Load the model without making anyone wait. Does nothing if a load is already running."""
+        """Load the model without making anyone wait. Does nothing if a load is already running,
+        or while the model is paused to leave the video card to speech."""
+        if self.paused:
+            return
         with self._warm_lock:
             if self._warming:
                 return

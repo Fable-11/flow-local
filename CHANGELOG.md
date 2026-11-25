@@ -3,6 +3,16 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.14.3 (not released yet)
+
+- Safer pasting: only a real copied text proves an app is quick. A clipboard tool that touches the
+  clipboard could otherwise shorten the check and let a paste replace text after the cursor.
+- When the video card is full, the AI model now stays out for 10 minutes instead of loading again
+  after each dictation, and the limit is 400 MB free (an ordinary desktop with both models loaded
+  keeps about 900 MB). It only steps out before the speech model loads when room is short.
+- The Flow Bar repair waits longer each time a rebuild does not help, so a background that fools
+  the check cannot make it rebuild the bar every minute.
+
 ## 0.14.2 (not released yet)
 
 - Faster: the speech model stays ready. Balanced memory used to unload it after 10 quiet minutes,

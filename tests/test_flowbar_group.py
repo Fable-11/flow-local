@@ -351,3 +351,31 @@ def test_a_blank_bar_on_real_windows_is_seen_and_rebuilt():
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
                           timeout=90)
     assert done.returncode == 0, done.stderr[-1200:]
+
+
+def test_a_reading_that_stays_blank_after_rebuilds_backs_off(qtbot, two_screens):
+    """A grey window behind the bar can make a drawn pill look blank. Rebuilding then fixes
+    nothing, so each rebuild doubles the wait instead of rebuilding every minute forever."""
+    g = _blank_group(two_screens, [False] * 400)
+    g._bars = g._bars[:1]
+    clock = [0.0]
+    g._now = lambda: clock[0]
+    for _ in range(60):  # an hour of looks, one a minute
+        clock[0] += 61
+        g.keep_shown()
+        for b in g.bars:
+            qtbot.addWidget(b)
+    assert 3 <= g.heals.count("rebuilt") <= 7  # not ~15 (one per streak of four looks)
+
+
+def test_a_good_reading_resets_the_rebuild_wait(qtbot, two_screens):
+    g = _blank_group(two_screens, [False] * 4 + [True] + [False] * 4)
+    g._bars = g._bars[:1]
+    clock = [0.0]
+    g._now = lambda: clock[0]
+    for _ in range(9):
+        clock[0] += 61
+        g.keep_shown()
+        for b in g.bars:
+            qtbot.addWidget(b)
+    assert g.heals.count("rebuilt") == 2

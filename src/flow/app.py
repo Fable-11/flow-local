@@ -69,7 +69,9 @@ from flow.ui.tray import Tray
 
 log = logging.getLogger(__name__)
 
-LOW_VRAM_MB = 700  # below this much free video memory, speech gets the card to itself
+LOW_VRAM_MB = 400  # below this much free video memory, speech gets the card to itself
+SPEECH_ROOM_MB = 2000  # the speech model and its working space on the video card
+MEMORY_PAUSE_S = 600  # then the AI model stays out this long (no load, release, load...)
 TAIL_S = 0.3  # keep recording briefly after release so the last word is not clipped
 WHISPER_GAIN = 3.0
 BAR_CLICK, QUIT, SETTINGS, PAUSE, RESUME, DOWNLOAD, PURGE = (
@@ -325,6 +327,9 @@ class Worker:
         if llm is None:
             return
         try:
+            free = gpu_free_mb()
+            if free is None or free >= SPEECH_ROOM_MB:
+                return  # room enough (or no NVIDIA card): nothing to free
             if llm.release():
                 log.info("freed the AI model so the speech model loads into video memory first")
         except Exception:  # noqa: BLE001 - never let this stop the speech model from loading
@@ -348,6 +353,7 @@ class Worker:
         free = gpu_free_mb()
         if free is not None and free < LOW_VRAM_MB:
             if self.llm.release():
+                self.llm.pause(MEMORY_PAUSE_S)
                 log.info("video card nearly full (%d MB free): AI cleanup paused for speed", free)
             return
         self._warm_if_cold()
