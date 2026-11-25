@@ -110,6 +110,21 @@ class OllamaClient:
 
         threading.Thread(target=run, daemon=True).start()
 
+    def release(self) -> bool:
+        """Ask Ollama to free the cleanup model from video memory now. True if it was loaded.
+
+        Used before the speech model loads: on an 8 GB card the two only fit side by side when
+        the speech model takes its memory first and Ollama sizes itself around what is left.
+        """
+        if not self.available() or not self.is_loaded():
+            return False
+        model = self.resolve_model()
+        try:
+            self._request("/api/generate", {"model": model, "keep_alive": 0}, 10.0)
+        except LlmError:
+            return False
+        return True
+
     def installed_models(self) -> list[str]:
         try:
             tags = self._request("/api/tags", None, 2.0)

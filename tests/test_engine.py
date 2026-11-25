@@ -237,3 +237,19 @@ def test_an_echo_with_nothing_behind_it_gives_nothing(monkeypatch):
 
     monkeypatch.setattr(FakeModel, "transcribe", fake)
     assert eng.transcribe(np.zeros(16000, np.float32), initial_prompt=PROMPT)[0] == ""
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="NVIDIA driver library")
+def test_free_video_memory_is_read_from_the_driver_quickly():
+    import time
+
+    from flow.stt.engine import gpu_free_mb, gpu_memory_mb
+
+    total = gpu_memory_mb()
+    if not total:
+        pytest.skip("no NVIDIA card")
+    t = time.perf_counter()
+    free = gpu_free_mb()
+    took = time.perf_counter() - t
+    assert free is not None and 0 <= free <= total
+    assert took < 0.05  # read from the driver, no helper program started on every shortcut

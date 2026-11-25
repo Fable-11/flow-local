@@ -33,7 +33,9 @@ BAR_SCREENS = {
 # name -> (label, minutes before the speech model unloads (0 = never), AI model keep-alive minutes)
 MEMORY_MODES = {
     "fast": ("Fastest (keep models loaded)", 0, 30),
-    "balanced": ("Balanced (unload after 10 idle minutes)", 10, 5),
+    # the speech model (about 1 GB) stays ready: reloading it made the first dictation after a
+    # break slow. Balanced only lets the large AI model go after 5 idle minutes.
+    "balanced": ("Balanced (speech always ready, AI model freed when idle)", 0, 5),
     "low": ("Lowest memory (unload after 2 idle minutes)", 2, 2),
 }
 PRECISIONS = {

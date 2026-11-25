@@ -148,13 +148,20 @@ def make_worker(mode="balanced", loaded=True):
 
 
 def test_idle_unload_after_configured_minutes(monkeypatch):
-    w = make_worker("balanced")
-    w.last_activity -= 9 * 60  # 9 idle minutes: still loaded (limit is 10)
+    w = make_worker("low")
+    w.last_activity -= 1 * 60  # 1 idle minute: still loaded (limit is 2)
     w._idle_tick()
     assert w.engine.loaded
     w.last_activity -= 2 * 60
     w._idle_tick()
     assert not w.engine.loaded and w.unloaded_for_idle and w.engine.unloads == 1
+
+
+def test_balanced_mode_keeps_the_speech_model_after_a_long_break():
+    w = make_worker("balanced")
+    w.last_activity -= 3 * 3600
+    w._idle_tick()
+    assert w.engine.loaded and w.engine.unloads == 0
 
 
 def test_fast_mode_never_unloads_and_low_mode_unloads_sooner():

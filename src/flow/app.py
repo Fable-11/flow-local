@@ -58,7 +58,7 @@ from flow.store.history import HistoryStore, count_words
 from flow.store.settings_repo import SettingsRepo
 from flow.store.snippets import SnippetStore
 from flow.store.suggestgate import SuggestionGate
-from flow.stt.engine import ModelNotDownloaded, SttEngine, choose_model
+from flow.stt.engine import ModelNotDownloaded, SttEngine, choose_model, gpu_free_mb
 from flow.stt.models import is_model_cached
 from flow.translate import TranslateError, translate
 from flow.ui.flowbar import FlowBarGroup
@@ -69,6 +69,7 @@ from flow.ui.tray import Tray
 
 log = logging.getLogger(__name__)
 
+LOW_VRAM_MB = 700  # below this much free video memory, speech gets the card to itself
 TAIL_S = 0.3  # keep recording briefly after release so the last word is not clipped
 WHISPER_GAIN = 3.0
 BAR_CLICK, QUIT, SETTINGS, PAUSE, RESUME, DOWNLOAD, PURGE = (
@@ -176,8 +177,9 @@ class Worker:
         if clipboard.recover_journal():
             log.info("recovered clipboard from an interrupted paste")
         self.engine = SttEngine(choose_model(s.stt_model, s.stt_precision))
-        self._load_model(allow_download=False)
         self.llm = OllamaClient(model=s.llm_model, host=local_host(s.llm_port))
+        self._make_room_for_speech()
+        self._load_model(allow_download=False)
         self.pipeline = CleanupPipeline(self.llm)
         self.processor = TextProcessor(self.pipeline, self.dictionary, self.snippets)
         self.processor.gate = SuggestionGate(SettingsRepo(self.dictionary.db))
@@ -302,6 +304,7 @@ class Worker:
 
         def work() -> None:
             try:
+                self._make_room_for_speech()
                 self.engine.load(allow_download=False)
                 self.unloaded_for_idle = False
             except Exception:  # noqa: BLE001
@@ -312,6 +315,21 @@ class Worker:
         self._reload_thread = threading.Thread(target=work, name="flow-reload", daemon=True)
         self._reload_thread.start()
 
+    def _make_room_for_speech(self) -> None:
+        """Let the AI model step out of video memory before the speech model loads.
+
+        Ollama sizes itself around the memory that is free when it loads. If it is already in,
+        the speech model is squeezed into slow shared memory and every dictation crawls.
+        """
+        llm = getattr(self, "llm", None)
+        if llm is None:
+            return
+        try:
+            if llm.release():
+                log.info("freed the AI model so the speech model loads into video memory first")
+        except Exception:  # noqa: BLE001 - never let this stop the speech model from loading
+            log.debug("could not free the AI model", exc_info=True)
+
     def _wait_for_model(self) -> bool:
         thread = self._reload_thread
         if thread is not None:
@@ -319,9 +337,20 @@ class Worker:
         return self.engine.loaded
 
     def _prewarm_llm(self) -> None:
-        """Wake the AI model while the user speaks, if Ollama has unloaded it meanwhile."""
+        """While the user speaks: wake the AI model, or let it go when the video card is full."""
         if self.pipeline.use_llm:
-            threading.Thread(target=self._warm_if_cold, daemon=True).start()
+            threading.Thread(target=self._balance_gpu, daemon=True).start()
+
+    def _balance_gpu(self) -> None:
+        """Speech comes first. When the card is nearly full (a game, a big model elsewhere) the
+        speech model and the 4.7 GB AI model no longer fit together and both crawl into shared
+        memory. The AI model then steps out and this dictation is tidied by the rules."""
+        free = gpu_free_mb()
+        if free is not None and free < LOW_VRAM_MB:
+            if self.llm.release():
+                log.info("video card nearly full (%d MB free): AI cleanup paused for speed", free)
+            return
+        self._warm_if_cold()
 
     def _warm_if_cold(self) -> None:
         if self.llm.available() and not self.llm.is_loaded():
@@ -551,6 +580,7 @@ class Worker:
     def _finish(self, audio, translate_to: str | None = None) -> None:  # noqa: ANN001
         emit = self.bridge.state.emit
         s = self.get_settings()
+        t_release = time.perf_counter()
         try:
             prepared = enhance.prepare(audio, s.auto_gain)
             if prepared.silent:
@@ -618,8 +648,9 @@ class Worker:
             now = time.perf_counter()
             # sizes and timings only: what was said is kept in history alone, which the user controls
             log.info(
-                "[%s] %d words -> %d words (%s, %.2fs: speech %.2f, cleanup %.2f, insert %.2f, %s)",
-                lang, count_words(text), count_words(final), kind, now - t0,
+                "[%s] %d words -> %d words (%s, %.2fs: ready %.2f, speech %.2f, cleanup %.2f, "
+                "insert %.2f, %s)",
+                lang, count_words(text), count_words(final), kind, now - t_release, t0 - t_release,
                 t_stt - t0, t_clean - t_stt, now - t_clean, app.process,
             )
             if failed:

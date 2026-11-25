@@ -332,3 +332,23 @@ def test_not_before_a_small_word_is_still_a_negation():
     assert validate_llm_output(source, "Give me a quiz with a short answer this time.") == (
         NEGATION_DROPPED
     )
+
+
+# -- the speech model has first claim on video memory -----------------------------------------
+def test_release_frees_the_ai_model_from_video_memory(server):
+    c = OllamaClient(host=server.url)
+    assert c.release() is True
+    assert server.last_path == "/api/generate"
+    assert server.last_payload == {"model": "qwen2.5:7b-instruct", "keep_alive": 0}
+    assert server.loaded == []
+
+
+def test_release_does_nothing_when_the_model_is_not_loaded(server):
+    server.loaded = []
+    c = OllamaClient(host=server.url)
+    assert c.release() is False
+    assert server.last_payload is None
+
+
+def test_release_never_fails_when_ollama_is_down():
+    assert OllamaClient(host="http://127.0.0.1:1").release() is False

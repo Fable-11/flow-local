@@ -3,6 +3,22 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.14.2 (not released yet)
+
+- Faster: the speech model stays ready. Balanced memory used to unload it after 10 quiet minutes,
+  so the first dictation after every break waited for it to load again (113 times in two weeks,
+  3 seconds normally and up to a minute when the video card was busy). Only the large AI model is
+  let go when idle. The lowest-memory setting still frees both.
+- Faster when the video card is full (a game, for example): the speech model gets the card first.
+  The AI model steps out before the speech model loads, and while you speak if less than 700 MB of
+  video memory is free; that dictation is tidied by the rules. Before, both crawled in shared
+  memory and a 15-second dictation could take 25 seconds.
+- Faster pasting: when an app has just copied quickly, the check for text after the cursor takes
+  0.15 s instead of 0.5 s.
+- Fixed: the Flow Bar could stay "shown" with no picture on the screen. The bar now checks the
+  screen itself; a missing picture is repainted, then shown again, then the bar is rebuilt.
+- The log records the whole wait after you let go, including getting the speech model ready.
+
 ## 0.14.1 (not released yet)
 
 - The translate shortcut has its own drawing on Home: Ctrl, Win and Shift held down, the Flow Bar

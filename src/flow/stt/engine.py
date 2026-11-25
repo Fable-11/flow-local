@@ -103,14 +103,46 @@ def gpu_memory_mb() -> int | None:
     return _gpu_mb or None
 
 
+def _nvml_free_mb() -> int | None:
+    """Free video memory straight from the NVIDIA driver library (about a millisecond)."""
+    import ctypes
+
+    class Memory(ctypes.Structure):
+        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong),
+                    ("used", ctypes.c_ulonglong)]
+
+    try:
+        nvml = ctypes.WinDLL("nvml.dll") if sys.platform == "win32" else ctypes.CDLL(
+            "libnvidia-ml.so.1"
+        )
+        if nvml.nvmlInit_v2() != 0:
+            return None
+        handle = ctypes.c_void_p()
+        mem = Memory()
+        try:
+            if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) != 0:
+                return None
+            if nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) != 0:
+                return None
+        finally:
+            nvml.nvmlShutdown()
+        return int(mem.free // (1024 * 1024))
+    except (OSError, AttributeError):
+        return None
+
+
 def gpu_free_mb() -> int | None:
     """Video memory not in use right now in MiB, or None when it cannot be read."""
+    free = _nvml_free_mb()
+    if free is not None:
+        return free
     try:
         import subprocess
 
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=5, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout
         return int(out.strip().splitlines()[0])
     except Exception:  # noqa: BLE001

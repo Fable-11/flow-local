@@ -38,6 +38,7 @@ AFTER_CHARS = 2
 COPY_TIMEOUT_S = 0.15
 VERIFY_TIMEOUT_S = 0.08  # a selection copies at once; no selection just waits this long
 SLOW_COPY_TIMEOUT_S = 0.5  # second look when the first copy brought nothing
+QUICK_COPY_S = 0.05  # an app whose copy arrived this fast gets a shorter second look
 
 
 @dataclass(frozen=True)
@@ -67,11 +68,18 @@ class SystemIO:
     def __init__(self) -> None:
         self._holder = None
         self._hwnd = 0
+        self._quickest = 1.0  # fastest copy seen in this session, in seconds
+
+    @property
+    def proven_quick(self) -> bool:
+        """True once a copy in this session arrived within QUICK_COPY_S."""
+        return self._quickest <= QUICK_COPY_S
 
     @contextmanager
     def session(self) -> Iterator[None]:
         winapi.wait_modifiers_released()  # our synthetic keys must not mix with a held Ctrl
         self._hwnd = get_active_app().hwnd
+        self._quickest = 1.0
         with clipboard.preserved_clipboard() as holder:
             self._holder = holder
             yield
@@ -88,9 +96,11 @@ class SystemIO:
         holder = self._holder
         holder.seq = clipboard.set_text(marker)
         winapi.chord([winapi.VK_CONTROL, winapi.VK_C])
-        deadline = time.monotonic() + (COPY_TIMEOUT_S if timeout is None else timeout)
+        start = time.monotonic()
+        deadline = start + (COPY_TIMEOUT_S if timeout is None else timeout)
         while time.monotonic() < deadline:
             if clipboard.sequence_number() != holder.seq:
+                self._quickest = min(self._quickest, time.monotonic() - start)
                 time.sleep(0.02)  # let the app finish writing all formats
                 holder.seq = clipboard.sequence_number()
                 text = clipboard.get_text()
@@ -139,7 +149,10 @@ def _probe(io: ProbeIO, extend: int, retrace: int, count: int) -> str:
         io.press([winapi.VK_SHIFT, extend])
     got = io.copy()
     if got is None:
-        got = io.copy(SLOW_COPY_TIMEOUT_S)
+        # an app that just copied within QUICK_COPY_S has had three times that already; a
+        # second, shorter look still catches a late selection without waiting half a second
+        quick = getattr(io, "proven_quick", False)
+        got = io.copy(COPY_TIMEOUT_S if quick else SLOW_COPY_TIMEOUT_S)
     if got is None:
         return ""  # at the edge of the text: nothing was selected, nothing to undo
     if io.window_changed():

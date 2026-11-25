@@ -82,3 +82,56 @@ def test_a_failed_translation_still_pastes_what_was_said(monkeypatch):
     assert pasted == ["hello there my friend"]  # your words are never lost
     assert recorded == [("hello there my friend", "text")]
     assert states[-1] == ("error", "The AI model did not respond: pasted as said")
+
+
+def test_the_ai_model_makes_room_before_the_speech_model_reloads(monkeypatch):
+    """On an 8 GB card, loading the speech model next to the AI model pushed both into slow
+    shared memory (a 15 s recording took 23 s). The AI model steps aside first."""
+    w, _states, _heard = _worker(monkeypatch)
+    calls = []
+    w.llm = SimpleNamespace(release=lambda: calls.append("release") or True)
+
+    class Engine:
+        loaded = False
+
+        def load(self, allow_download=True):
+            calls.append("load speech")
+            self.loaded = True
+
+    w.engine = Engine()
+    w.unloaded_for_idle = True
+    w._reload_in_background()
+    w._reload_thread and w._reload_thread.join(5)
+    assert calls == ["release", "load speech"]
+    assert w.engine.loaded
+
+
+def _gpu_worker(monkeypatch, free_mb):
+    w, _states, _heard = _worker(monkeypatch)
+    calls = []
+    w.pipeline = SimpleNamespace(use_llm=True)
+    w.llm = SimpleNamespace(
+        release=lambda: calls.append("release") or True,
+        available=lambda: True,
+        is_loaded=lambda: False,
+        warm_in_background=lambda: calls.append("warm"),
+    )
+    monkeypatch.setattr(app_mod, "gpu_free_mb", lambda: free_mb)
+    return w, calls
+
+
+def test_a_nearly_full_video_card_gives_the_speech_model_priority(monkeypatch):
+    """With a game on the card, speech and the AI model no longer fit together and both crawled
+    (a 15 s recording took 23 s). The AI model steps out; this dictation uses the rules."""
+    w, calls = _gpu_worker(monkeypatch, 250)
+    w._balance_gpu()
+    assert calls == ["release"]
+
+
+def test_with_room_on_the_card_the_ai_model_is_woken_as_before(monkeypatch):
+    w, calls = _gpu_worker(monkeypatch, 3000)
+    w._balance_gpu()
+    assert calls == ["warm"]
+    w, calls = _gpu_worker(monkeypatch, None)  # no NVIDIA card or no driver: as before
+    w._balance_gpu()
+    assert calls == ["warm"]
