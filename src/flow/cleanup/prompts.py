@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from flow.cleanup.rules import ENTER, NL, PARA
+from flow.languages import language_name
 
 STYLES: dict[str, str] = {
     "default": "Keep the speaker's own tone and wording.",
@@ -95,6 +96,19 @@ class PromptContext:
     app_title: str = ""
     glossary: list[str] = field(default_factory=list)
     custom_instructions: str = ""
+    languages: tuple[str, ...] = ()  # the user's dictation languages; () = English and Arabic
+
+
+def language_hint(languages: tuple[str, ...]) -> str:
+    """Name the user's languages when they are not the English and Arabic the rules assume."""
+    if not languages or set(languages) <= {"en", "ar"}:
+        return ""
+    names = " and ".join(language_name(code) for code in languages)
+    return (
+        f"The speaker dictates in {names}. Keep every part in the language it was spoken in and "
+        "never translate between them. Use the punctuation and capitalization rules of each "
+        "language."
+    )
 
 
 def app_hint(process: str, title: str = "") -> str:
@@ -114,9 +128,9 @@ def app_hint(process: str, title: str = "") -> str:
 
 def system_prompt(ctx: PromptContext) -> str:
     parts = [SYSTEM_PROMPT, "Tone: " + STYLES.get(ctx.style, STYLES["default"])]
-    hint = app_hint(ctx.app_process, ctx.app_title)
-    if hint:
-        parts.append(hint)
+    for hint in (language_hint(ctx.languages), app_hint(ctx.app_process, ctx.app_title)):
+        if hint:
+            parts.append(hint)
     if ctx.glossary:
         parts.append(
             "Glossary: the speaker uses these terms; spell them exactly like this when they "

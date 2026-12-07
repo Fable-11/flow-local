@@ -319,3 +319,25 @@ def test_the_mouse_wheel_scrolls_the_page_and_never_changes_a_setting(ctx, qtbot
         assert after == value, f"{type(control).__name__} changed under the wheel"
     assert ctx.settings == before_settings
     assert bar.value() > 0  # the page moved instead
+
+
+def test_settings_page_picks_any_language_pair(ctx, qtbot):
+    page = SettingsPage(ctx)
+    qtbot.addWidget(page)
+    page.language.setCurrentIndex(page.language.findData("ar"))
+    assert ctx.settings.language == "ar"
+    page.main_language.setCurrentIndex(page.main_language.findData("fr"))
+    page.second_language.setCurrentIndex(page.second_language.findData("de"))
+    s = ctx.settings
+    assert (s.main_language, s.second_language) == ("fr", "de")
+    assert s.language == "auto"  # Arabic is no longer one of the two
+    assert [page.language.itemData(i) for i in range(page.language.count())] == ["auto", "fr", "de"]
+    page.language.setCurrentIndex(page.language.findData("de"))
+    assert ctx.settings.language == "de"
+    # one language only: the "which wins" choice has nothing to decide and is hidden
+    page.second_language.setCurrentIndex(0)
+    assert ctx.settings.language_pair() == ("fr",) and ctx.settings.language == "auto"
+    assert page.language_row.isHidden()
+    # picking the main language again as the second one means one language
+    page.second_language.setCurrentIndex(page.second_language.findData("fr"))
+    assert ctx.settings.language_pair() == ("fr",) and page.second_language.currentIndex() == 0

@@ -156,7 +156,7 @@ class StatTile(QWidget):
 class WeekChart(QWidget):
     """Words per day for the last 7 days, split by language, against your daily average.
 
-    Colour means something: ember is English, sage is Arabic, and today is drawn at full strength
+    Colour means something: ember is the main language, sage the second one, and today is drawn at full strength
     while earlier days step back. A dashed line marks your usual day, so a bar reads as "more or
     less than usual" at a glance. A day without dictation keeps a small dot, so gaps stay visible.
     """
@@ -164,18 +164,25 @@ class WeekChart(QWidget):
     def __init__(self, height: int = 280) -> None:
         super().__init__()
         self.setMinimumHeight(height)
-        self.days: list[tuple[date, int, int]] = []  # (day, english, arabic)
+        self.days: list[tuple[date, int, int]] = []  # (day, main language, second language)
         self.average = 0.0
+        self.names = ("English", "Arabic")  # what the two colours stand for
         notifier.changed.connect(self.update)
 
-    def set_days(self, days: Sequence[tuple], average: float = 0.0) -> None:
-        """``days`` holds (day, words) or (day, english, arabic) tuples, oldest first."""
+    def set_days(
+        self, days: Sequence[tuple], average: float = 0.0, names: tuple[str, str] | None = None
+    ) -> None:
+        """``days`` holds (day, words) or (day, main, second) tuples, oldest first."""
         self.days = [(d[0], d[1], 0) if len(d) == 2 else (d[0], d[1], d[2]) for d in days]
         self.average = average
+        if names:
+            self.names = names
         self.update()
 
-    def has_arabic(self) -> bool:
+    def has_second(self) -> bool:
         return any(ar for _, _, ar in self.days)
+
+    has_arabic = has_second  # the second language was always Arabic before
 
     def paintEvent(self, event) -> None:  # noqa: ANN001, N802
         if not self.days:
@@ -198,8 +205,8 @@ class WeekChart(QWidget):
 
         # legend: what each colour means
         x = 0.0
-        series = [("English", pal.accent)] + (
-            [("Arabic", pal.series_2)] if self.has_arabic() else []
+        series = [(self.names[0], pal.accent)] + (
+            [(self.names[1], pal.series_2)] if self.has_second() else []
         )
         for name, color in series:
             p.setPen(Qt.PenStyle.NoPen)
@@ -366,9 +373,12 @@ LANGUAGE_ROLE = Qt.ItemDataRole.UserRole + 1
 class RecentRowDelegate(QStyledItemDelegate):
     """Draws one cell of the recent dictations list.
 
-    Column 0 gets a short mark in the language's chart colour (ember English, sage Arabic) so the
-    list and the Insights chart speak the same language; column 1 shows the app as a quiet badge.
+    Column 0 gets a short mark in the language's chart colour (ember for the main language, sage
+    for the second) so the list and the Insights chart speak the same language; column 1 shows the
+    app as a quiet badge.
     """
+
+    second_language = "ar"
 
     def paint(self, painter: QPainter, option, index) -> None:  # noqa: ANN001
         pal = current_palette()
@@ -401,12 +411,13 @@ class RecentRowDelegate(QStyledItemDelegate):
         shifted = QStyleOptionViewItem(option)
         shifted.rect = option.rect.adjusted(10, 0, 0, 0)
         super().paint(painter, shifted, index)
-        lang = index.data(LANGUAGE_ROLE) or "en"
+        lang = index.data(LANGUAGE_ROLE) or ""
         r = option.rect
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(pal.series_2 if lang == "ar" else pal.accent))
+        second = bool(lang) and lang == self.second_language
+        painter.setBrush(QColor(pal.series_2 if second else pal.accent))
         painter.drawRoundedRect(QRectF(r.left() + 2, r.center().y() - 8, 3, 16), 1.5, 1.5)
         painter.restore()
 

@@ -25,15 +25,16 @@ from flow.config import (
     BAR_SCREENS,
     BINDING_LABELS,
     DUCK_MODES,
-    LANGUAGES,
     LEARN_MODES,
     MEMORY_MODES,
     PRECISIONS,
     SOUND_STYLES,
     STT_MODELS,
     binding_conflicts,
+    language_choices,
 )
 from flow.hotkeys.bindings import DEFAULT_BINDINGS, format_chord, parse_chord
+from flow.languages import WHISPER_LANGUAGES, normalize_pair
 from flow.ui.hub.context import HubContext
 from flow.ui.hub.widgets import (
     Panel,
@@ -293,18 +294,68 @@ class SettingsPage(QWidget):
 
     def _build_language(self) -> None:
         panel = self._section("Language")
-        self.language = self._combo_width(QComboBox())
-        for code, label in LANGUAGES.items():
-            self.language.addItem(label, code)
-        self.language.setCurrentIndex(max(0, self.language.findData(self.ctx.settings.language)))
-        self.language.currentIndexChanged.connect(
-            lambda _i: self.ctx.update(language=self.language.currentData())
+        by_name = sorted(WHISPER_LANGUAGES.items(), key=lambda item: item[1])
+        self.main_language = self._combo_width(QComboBox())
+        self.second_language = self._combo_width(QComboBox())
+        self.second_language.addItem("None (one language only)", "")
+        for code, name in by_name:
+            self.main_language.addItem(name, code)
+            self.second_language.addItem(name, code)
+        pair = self.ctx.settings.language_pair()
+        self.main_language.setCurrentIndex(max(0, self.main_language.findData(pair[0])))
+        self.second_language.setCurrentIndex(
+            max(0, self.second_language.findData(pair[1] if len(pair) > 1 else ""))
+        )
+        self.main_language.currentIndexChanged.connect(lambda _i: self._language_pair_changed())
+        self.second_language.currentIndexChanged.connect(lambda _i: self._language_pair_changed())
+        panel.add_row(
+            "Main language",
+            "The language you dictate in most.",
+            self.main_language,
         )
         panel.add_row(
-            "Spoken language",
-            "English and Arabic are both understood in every setting, part by part. The choice only decides which one wins when the speech is unclear.",
+            "Second language",
+            "Speak either language, or both in one dictation: each part is written in the language it was spoken in. Choose None if you only speak one.",
+            self.second_language,
+        )
+        self.language = self._combo_width(QComboBox())
+        self._fill_language_lean(pair)
+        self.language.currentIndexChanged.connect(
+            lambda _i: self.ctx.update(language=self.language.currentData() or "auto")
+        )
+        self.language_row = panel.add_row(
+            "When the speech is unclear",
+            "Both languages are understood in every setting, part by part. This only decides which one wins when the audio could be either.",
             self.language,
         )
+        self.language_row.setVisible(len(pair) > 1)
+
+    def _fill_language_lean(self, pair: tuple[str, ...]) -> None:
+        combo = self.language
+        combo.blockSignals(True)
+        combo.clear()
+        for code, label in language_choices(pair).items():
+            combo.addItem(label, code)
+        combo.setCurrentIndex(max(0, combo.findData(self.ctx.settings.language)))
+        combo.blockSignals(False)
+
+    def _language_pair_changed(self) -> None:
+        pair = normalize_pair(self.main_language.currentData(), self.second_language.currentData())
+        if len(pair) < 2 and self.second_language.currentIndex() != 0:
+            # the same language twice is one language: show it as such
+            self.second_language.blockSignals(True)
+            self.second_language.setCurrentIndex(0)
+            self.second_language.blockSignals(False)
+        lean = self.ctx.settings.language
+        if len(pair) < 2 or lean not in pair:
+            lean = "auto"
+        self.ctx.update(
+            main_language=pair[0],
+            second_language=pair[1] if len(pair) > 1 else "",
+            language=lean,
+        )
+        self._fill_language_lean(pair)
+        self.language_row.setVisible(len(pair) > 1)
 
     def _fill_bar_screens(self) -> None:
         """The three general choices, then every connected monitor by name (for example Acme)."""

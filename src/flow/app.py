@@ -351,6 +351,7 @@ class Worker:
         self.ducker.mode = s.duck_mode
         self.processor.spoken_symbols = s.spoken_commands
         self.processor.arabic_phrases = s.arabic_phrases
+        self.processor.languages = s.language_pair()
         self.processor.learn_mode = s.learn_mode
         self.processor.app_styles = s.app_styles
         self.pipeline.use_llm = s.llm_enabled
@@ -522,7 +523,10 @@ class Worker:
                 emit("error", "Speech model not available")
                 return
             text, _lang, _ = self.engine.transcribe(
-                audio, language=s.language_code(), initial_prompt=self.processor.whisper_prompt()
+                audio,
+                language=s.language_code(),
+                initial_prompt=self.processor.whisper_prompt(),
+                languages=s.language_pair(),
             )
             try:
                 result = run_command(selected, text, self.llm)
@@ -564,6 +568,7 @@ class Worker:
                 language=s.language_code(),
                 initial_prompt=self.processor.whisper_prompt(),
                 quiet=s.whisper_mode,
+                languages=s.language_pair(),
             )
             if not text:
                 emit("error", enhance.quiet_hint(enhance.analyze(raw_audio)))
