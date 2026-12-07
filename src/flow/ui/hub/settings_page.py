@@ -342,8 +342,8 @@ class SettingsPage(QWidget):
         self.double_tap.toggled.connect(lambda v: self.ctx.update(double_tap=v))
         panel.add_row(
             "Double-tap starts hands-free",
-            "Tap the push-to-talk shortcut twice quickly. Esc always cancels. Mouse buttons also "
-            "work: mouse_x1, mouse_x2, mouse_middle.",
+            "Tap the push-to-talk shortcut twice quickly. Esc always cancels. A shortcut can also "
+            "use a mouse button: type mouse_x1 or mouse_x2 (the side buttons) or mouse_middle.",
             self.double_tap,
         )
         self.shortcut_warning = set_role(QLabel(""), "error")
