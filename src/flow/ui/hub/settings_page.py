@@ -6,10 +6,8 @@ from __future__ import annotations
 
 import logging
 import sys
-from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
@@ -19,7 +17,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QSlider,
     QSpinBox,
     QVBoxLayout,
@@ -39,6 +36,7 @@ from flow.config import (
     binding_conflicts,
 )
 from flow.hotkeys.bindings import DEFAULT_BINDINGS, format_chord, parse_chord
+from flow.translate import LANGUAGE_NAMES
 from flow.ui.hub.context import HubContext
 from flow.ui.hub.widgets import (
     Panel,
@@ -51,11 +49,10 @@ from flow.ui.hub.widgets import (
     section_title,
     set_role,
 )
+from flow.ui.kit import CrossFadeArt
 from flow.ui.screens import PREFIX, screen_key, screen_label
-from flow.ui.theme import DARK, MOTION_ENTER_MS, current_palette, notifier
 
 log = logging.getLogger(__name__)
-ART = Path(__file__).resolve().parents[1] / "art"
 
 
 POSES = {  # key: (chip label, what the drawing shows)
@@ -77,7 +74,7 @@ POSES = {  # key: (chip label, what the drawing shows)
 }
 
 
-class MicFigure(QWidget):
+class MicFigure(CrossFadeArt):
     """The desk drawing for "Speaking from a distance": three poses that cross-fade.
 
     Click it, or use the arrow keys, to step through them. The art follows the theme and shrinks
@@ -88,89 +85,27 @@ class MicFigure(QWidget):
     WIDTH = 520  # logical px at most
 
     def __init__(self) -> None:
-        super().__init__()
-        self.setAccessibleName(
+        super().__init__(
             "A desk with a headset lying flat and an open laptop. Three views: the headset mic "
             "facing away from you, the headset mic turned toward you, and the laptop's two "
             "microphones at the top of its screen, facing you"
         )
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.pose = "desk"
-        self._from = "desk"
-        self._art: dict[str, QPixmap] = {}
-        self._mix = 1.0
-        self._fade = QVariantAnimation(self)
-        self._fade.setDuration(MOTION_ENTER_MS)
-        self._fade.setStartValue(0.0)
-        self._fade.setEndValue(1.0)
-        self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._fade.valueChanged.connect(self._fading)
         self.refresh()
-        notifier.changed.connect(self.refresh)
 
-    def refresh(self) -> None:
-        name = "dark" if current_palette() is DARK else "light"
-        self._art = {p: QPixmap(str(ART / f"mic-{p}-{name}.png")) for p in POSES}
-        self._fit_height()
-        self.update()
-
-    def current_art(self) -> QPixmap:
-        return self._art.get(self.pose, QPixmap())
+    def art_name(self) -> str:
+        return f"mic-{self.pose}"
 
     def set_pose(self, pose: str) -> None:
         if pose == self.pose or pose not in POSES:
             return
-        self._from, self.pose = self.pose, pose
-        self._fade.stop()
-        self._mix = 0.0
-        self._fade.start()
+        self.fade_from_here()
+        self.pose = pose
         self.poseChanged.emit(pose)
-        self.update()
 
     def step(self, by: int) -> None:
         keys = list(POSES)
         self.set_pose(keys[(keys.index(self.pose) + by) % len(keys)])
-
-    def _fading(self, value: object) -> None:
-        self._mix = float(value)
-        self.update()
-
-    def _shown_rect(self) -> QRectF:
-        art = self.current_art()
-        if art.isNull():
-            return QRectF()
-        w = float(min(self.WIDTH, max(160, self.width())))
-        h = w * art.height() / art.width()
-        return QRectF((self.width() - w) / 2, 0, w, h)
-
-    def _fit_height(self) -> None:
-        art = self.current_art()
-        if not art.isNull():
-            w = min(self.WIDTH, max(160, self.width() or self.WIDTH))
-            self.setFixedHeight(round(w * art.height() / art.width()))
-
-    def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
-        super().resizeEvent(event)
-        self._fit_height()
-
-    def paintEvent(self, event) -> None:  # noqa: ANN001, N802
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        rect = self._shown_rect()
-        if self._mix < 1.0 and self._from in self._art:
-            old = self._art[self._from]
-            painter.setOpacity(1.0 - self._mix)
-            painter.drawPixmap(rect, old, QRectF(old.rect()))
-        art = self.current_art()
-        if not art.isNull():
-            painter.setOpacity(self._mix)
-            painter.drawPixmap(rect, art, QRectF(art.rect()))
-        if self.hasFocus():  # a visible focus ring for keyboard users, in the theme's colour
-            painter.setOpacity(1.0)
-            painter.setPen(QPen(QColor(current_palette().border_strong), 1))
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
     def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -323,7 +258,7 @@ class SettingsPage(QWidget):
             self.chord_edits[name], self.record_buttons[name] = edit, rec
             panel.add_row(label, control=hbox(edit, rec))
         self.translate_to = self._combo_width(QComboBox())
-        for key, label in (("en", "English"), ("ar", "Arabic")):
+        for key, label in LANGUAGE_NAMES.items():
             self.translate_to.addItem(label, key)
         self.translate_to.setCurrentIndex(
             max(0, self.translate_to.findData(self.ctx.settings.translate_to))

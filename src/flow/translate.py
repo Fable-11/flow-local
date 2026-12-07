@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from flow.cleanup.llm import LlmError, OllamaClient
+from flow.cleanup.llm import LlmError, OllamaClient, strip_wrappers
 
 LANGUAGE_NAMES = {"en": "English", "ar": "Arabic"}
 ALREADY = 0.2  # at most this share of letters from the other script: it is already there
@@ -78,13 +78,6 @@ def translate_messages(text: str, target: str) -> list[dict[str, str]]:
     return msgs
 
 
-def _strip_wrappers(text: str) -> str:
-    text = re.sub(r"</?text>", "", text, flags=re.IGNORECASE).strip()
-    if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'`" and text.count(text[0]) == 2:
-        text = text[1:-1].strip()
-    return text
-
-
 def problem_with(source: str, out: str, target: str) -> str | None:
     if not out.strip():
         return "The AI returned nothing"
@@ -116,7 +109,7 @@ def translate(text: str, target: str, llm: OllamaClient | None) -> Translation:
         )
     except LlmError as e:
         raise TranslateError("The AI model did not respond") from e
-    out = _strip_wrappers(raw)
+    out = strip_wrappers(raw)
     problem = problem_with(text, out, target)
     if problem:
         raise TranslateError(problem)

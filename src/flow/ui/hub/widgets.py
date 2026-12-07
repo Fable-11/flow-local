@@ -367,8 +367,7 @@ class StoryRow(QFrame):
     def set_selected(self, selected: bool) -> None:
         if self.property("selected") != selected:
             self.setProperty("selected", selected)
-            self.style().unpolish(self)
-            self.style().polish(self)
+            repolish(self)
 
     def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
         if self.property("clickable") and event.button() == Qt.MouseButton.LeftButton:

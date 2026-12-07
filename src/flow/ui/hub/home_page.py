@@ -150,6 +150,12 @@ class HomePage(QWidget):
         self._caps: dict[str, KeyCaps] = {}
         self.story_rows: dict[str, StoryRow] = {}
         entries = [(name, label) for name, label in BINDING_LABELS.items()] + [("cancel", "Cancel")]
+        # resting the pointer on a shortcut previews it; passing over the list does nothing
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(HOVER_REST_MS)
+        self._hover_timer.timeout.connect(self._hover_play)
+        self._hover_name = ""
         for name, label in entries:
             caps = KeyCaps("esc" if name == "cancel" else "")
             row = StoryRow(label, caps, clickable=name in STORY_OF)
@@ -158,7 +164,7 @@ class HomePage(QWidget):
                 self.story_rows[name] = row
                 row.clicked.connect(lambda n=name: self.show_story(n))
                 row.hovered.connect(lambda n=name: self._hover_story(n))
-                row.left.connect(self._hover_timer_stop)
+                row.left.connect(self._hover_timer.stop)
             rows.addWidget(row)
         rows.addStretch(1)
         card.addLayout(rows, 5)
@@ -177,12 +183,6 @@ class HomePage(QWidget):
         side.addStretch(1)
         card.addLayout(side, 4)
         self._story_binding = ""
-        # resting the pointer on a shortcut previews it; passing over the list does nothing
-        self._hover_timer = QTimer(self)
-        self._hover_timer.setSingleShot(True)
-        self._hover_timer.setInterval(HOVER_REST_MS)
-        self._hover_timer.timeout.connect(self._hover_play)
-        self._hover_name = ""
         lay.addWidget(self.shortcut_panel)
 
         # -- recent dictations ---------------------------------------------------------------
@@ -303,9 +303,6 @@ class HomePage(QWidget):
         if binding != self._story_binding:
             self._hover_name = binding
             self._hover_timer.start()
-
-    def _hover_timer_stop(self) -> None:
-        self._hover_timer.stop()
 
     def _hover_play(self) -> None:
         if self._hover_name:

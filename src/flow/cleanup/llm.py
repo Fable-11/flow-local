@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import urllib.error
@@ -15,6 +16,15 @@ log = logging.getLogger(__name__)
 DEFAULT_MODEL = "qwen2.5:7b-instruct"
 FALLBACK_MODEL = "qwen2.5:3b"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+def strip_wrappers(text: str, tags: str = "text") -> str:
+    """Remove the tags (``"text"`` or ``"text|instruction"``) a prompt wrapped the user's words
+    in, and one pair of quotes around the whole reply."""
+    text = re.sub(rf"</?(?:{tags})>", "", text, flags=re.IGNORECASE).strip()
+    if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'`" and text.count(text[0]) == 2:
+        text = text[1:-1].strip()
+    return text
 
 
 class LlmError(RuntimeError):

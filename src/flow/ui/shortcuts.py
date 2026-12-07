@@ -145,7 +145,11 @@ def _icon_bytes(kind: str) -> bytes:
 def icon_tag(kind: str = "app") -> str:
     """A short fingerprint of the drawing. It is part of the file name: Explorer caches icons by
     path, so a redrawn icon under the old name kept showing the old picture."""
-    return hashlib.sha1(_icon_bytes(kind)).hexdigest()[:8]
+    return _tag(_icon_bytes(kind))
+
+
+def _tag(data: bytes) -> str:
+    return hashlib.sha1(data).hexdigest()[:8]
 
 
 def ensure_icon(kind: str = "app") -> str:
@@ -158,7 +162,7 @@ def ensure_icon(kind: str = "app") -> str:
     try:
         data = _icon_bytes(kind)
         folder = default_db_path().parent
-        path = folder / f"{_ICON_STEM[kind]}-{hashlib.sha1(data).hexdigest()[:8]}.ico"
+        path = folder / f"{_ICON_STEM[kind]}-{_tag(data)}.ico"
         for pattern in _OLD_ICONS[kind]:
             for old in folder.glob(pattern):
                 if old != path:
