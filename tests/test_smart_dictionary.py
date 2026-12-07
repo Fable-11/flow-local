@@ -96,6 +96,10 @@ def test_lookalike_words_are_fixed_from_context(heard, expected):
         "the bottom right is red",
         "I told her I would come",
         "it was his I guess",
+        # abbreviations that start with I
+        "show me my I.D. card",
+        "Our I.T. team will call",
+        "Their I/O is slow",
     ],
 )
 def test_lookalike_rules_leave_real_sentences_alone(text):

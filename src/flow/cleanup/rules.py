@@ -87,9 +87,15 @@ def _fillers(text: str) -> str:
         if word[0] == "U" and word.lower().startswith("um") and m.group(0).strip() == word:
             if _NAME_AFTER.match(text, m.end()):
                 return m.group(0)
-        if m.group("dots"):  # "uh..." ends a sentence in progress; at a sentence start it just goes
+        if m.group("dots"):
+            # "uh..." ends a sentence only when the speaker trails off: nothing follows, or a new
+            # sentence starts. Mid-sentence ("the price is uh... ten dollars") it is just a pause.
             before = text[: m.start()].rstrip()
-            return " " if not before or before[-1] in ".!?\n" else ". "
+            after = text[m.end() :].lstrip()
+            ends = not after or after[0].isupper()
+            if ends and before and before[-1] not in ".!?\n":
+                return ". "
+            return " "
         return " "
 
     text = _FILLER_SIMPLE.sub(_drop, text)

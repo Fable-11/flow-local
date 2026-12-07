@@ -314,6 +314,11 @@ def test_a_cleanup_that_drops_a_negation_is_rejected(source, out):
         ("i like swimming with my brother not swimming i mean running",
          "I like running with my brother."),
         ("it never works on monday", "It never works on Monday."),
+        # an opening "no" keeps counting when the cleanup adds a comma after it
+        ("no I don't think we should go there today",
+         "No, I don't think we should go there today."),
+        ("no we can't do that", "No, we can't do that."),
+        ("okay. no we should wait", "Okay. No. We should wait."),
         # spoken self-corrections without "I mean"
         ("we use office 2019, no, office 2021 on every lab machine",
          "We use Office 2021 on every lab machine."),

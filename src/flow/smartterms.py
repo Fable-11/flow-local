@@ -54,7 +54,8 @@ _NOT_THE_LETTER = r"(?!\s+(?:key|button|letter|section|sign|symbol|and\s+a\b|&|t
 # (pattern, replacement template). Each only fires where the letter/pronoun makes no sense.
 _LOOKALIKES: list[tuple[re.Pattern[str], str]] = [
     # eye / eyes: "my I", "the left I", "I drops" -- a pronoun never follows these words
-    (re.compile(rf"\b({_EYE_BEFORE})\s+I\b(?!\s+in\s+(?:the|team))"), r"\1 eye"),
+    # ... but not the start of an abbreviation: "my I.D.", "our I.T. team", "their I/O"
+    (re.compile(rf"\b({_EYE_BEFORE})\s+I\b(?![./&-]\w)(?!\s+in\s+(?:the|team))"), r"\1 eye"),
     (re.compile(rf"\b({_EYE_BEFORE})\s+Is\b"), r"\1 eyes"),
     (re.compile(rf"\bI\s+({_EYE_AFTER})\b"), r"eye \1"),
     # queue / queues: the letter Q where a line or a data structure is meant

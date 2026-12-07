@@ -55,6 +55,13 @@ def test_a_trailing_hesitation_is_removed():
     assert clean_rules("I think, um, we should go") == "I think we should go."
 
 
+def test_a_hesitation_with_dots_mid_sentence_does_not_split_it():
+    assert clean_rules("the price is uh... ten dollars") == "The price is ten dollars."
+    assert clean_rules("I was going to uh... go to the store") == "I was going to go to the store."
+    assert clean_rules("I think, um... maybe") == "I think maybe."
+    assert clean_rules("I was thinking, uh... Let's go.") == "I was thinking. Let's go."
+
+
 def test_a_capitalised_um_before_a_name_is_not_a_filler():
     assert clean_rules("we heard Um Kulthum all night") == "We heard Um Kulthum all night."
     assert clean_rules("Um I think we should go") == "I think we should go."  # still a hesitation
