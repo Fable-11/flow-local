@@ -173,6 +173,31 @@ def test_home_lists_history_and_actions(ctx, qtbot, monkeypatch):
     assert page.table.rowCount() == 1
 
 
+@pytest.mark.parametrize("kind", ["translate", "command", "snippet"])
+def test_home_rerun_leaves_translations_and_commands_alone(ctx, qtbot, monkeypatch, kind):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    told = []
+    monkeypatch.setattr(page, "_tell", lambda text, title="": told.append(text))
+    item = ctx.history.add("أريد موعدا يوم الأحد", "I want an appointment on Sunday.", kind=kind)
+    ctx.historyChanged.emit()
+    page.table.selectRow(0)
+    assert page.rerun_selected() is None
+    assert ctx.history.get(item).final == "I want an appointment on Sunday."
+    assert told  # the user is told why nothing happened
+
+
+def test_home_fix_a_word_across_punctuation(ctx, qtbot, monkeypatch):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    item = ctx.history.add("send it to clawed code team", "Send it to Clawed. Code team.")
+    ctx.historyChanged.emit()
+    page.table.selectRow(0)
+    monkeypatch.setattr(page, "_confirm_fix", lambda heard, correct: True)
+    assert page.fix_selected("Claude Code") is True
+    assert ctx.history.get(item).final == "Send it to Claude Code team."
+
+
 def test_home_rerun_falls_back_to_rules(ctx, qtbot):
     page = HomePage(ctx)
     qtbot.addWidget(page)
@@ -426,7 +451,7 @@ def test_home_fix_a_word_changes_nothing_when_declined_or_not_found(ctx, qtbot, 
     ctx.historyChanged.emit()
     page.table.selectRow(0)
     monkeypatch.setattr(page, "_confirm_fix", lambda heard, correct: False)
-    monkeypatch.setattr(page, "_tell", lambda text: None)
+    monkeypatch.setattr(page, "_tell", lambda text, title="": None)
     assert page.fix_selected("third") is False  # declined
     assert page.fix_selected("Open") is False  # already written that way
     assert ctx.history.get(item).final == "Open the second file."
