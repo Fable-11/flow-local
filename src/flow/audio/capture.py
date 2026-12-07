@@ -28,7 +28,11 @@ def blank_cue(audio: np.ndarray, start: int, length: int) -> None:
     a frame clearly louder than both the cue bleed and the room noise before it is speech.
     """
     segment = audio[start : start + length]
-    ambient = float(np.sqrt(np.mean(audio[:start] ** 2))) if start > 0 else 0.0
+    # The room level is the quietest stretch before the cue. The kept pre-roll holds the start of
+    # the user's own word, so its average is their voice, and 5x that muted the word itself.
+    before = audio[:start]
+    frames = [before[i : i + CUE_FRAME] for i in range(0, len(before) - CUE_FRAME + 1, CUE_FRAME)]
+    ambient = min((float(np.sqrt(np.mean(f**2))) for f in frames), default=0.0)
     threshold = max(CUE_SPEECH_FLOOR, 5.0 * ambient)
     for i in range(0, len(segment), CUE_FRAME):
         frame = segment[i : i + CUE_FRAME]

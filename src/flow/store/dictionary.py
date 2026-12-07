@@ -17,6 +17,7 @@ HISTORY_SCAN = 3000  # recent dictations read to tell an everyday word from a na
 EVERYDAY_MIN_LOWER = 2  # lowercase sightings needed before a learned capital is set aside
 _TITLE_WORD = re.compile(r"[A-Z][a-z]+")
 _SENTENCE_START = re.compile(r"(?:^|[.!?]\s+|\n\s*)$")
+_TOKEN = re.compile(r"[\w'-]+")  # a whole word, as the learned-capital check counts it
 
 MAX_LEN = 80
 AUTO_MIN_DICTATIONS = 3  # a term must show up in this many separate dictations to be learned
@@ -145,21 +146,23 @@ class DictionaryStore:
             return set()
         recent = "SELECT raw FROM history ORDER BY id DESC LIMIT ?"
         raws = [r["raw"] or "" for r in self.db.query(recent, (HISTORY_SCAN,))]
-        everyday: set[str] = set()
-        for w in plain:
-            lower = cap = 0
-            pattern = re.compile(rf"(?<![\w'-]){re.escape(w)}(?![\w'-])", re.IGNORECASE)
-            for raw in raws:
-                for m in pattern.finditer(raw):
-                    if _SENTENCE_START.search(raw[: m.start()]):
-                        continue  # a capital that starts a sentence says nothing
-                    if m.group(0) == w.lower():
-                        lower += 1
-                    elif m.group(0) == w:
-                        cap += 1
-            if lower >= EVERYDAY_MIN_LOWER and lower >= cap:
-                everyday.add(w)
-        return everyday
+        # one pass over the text for all words: a regex per word took seconds on a long history
+        wanted = {w.lower(): w for w in plain}
+        lower = dict.fromkeys(plain, 0)
+        cap = dict.fromkeys(plain, 0)
+        for raw in raws:
+            for m in _TOKEN.finditer(raw):
+                token = m.group(0)
+                w = wanted.get(token.lower())
+                if w is None or token not in (w, w.lower()):
+                    continue
+                if _SENTENCE_START.search(raw, max(0, m.start() - 64), m.start()):
+                    continue  # a capital that starts a sentence says nothing
+                if token == w:
+                    cap[w] += 1
+                else:
+                    lower[w] += 1
+        return {w for w in plain if lower[w] >= EVERYDAY_MIN_LOWER and lower[w] >= cap[w]}
 
     def _build(self) -> None:
         mapping: dict[str, str] = {}

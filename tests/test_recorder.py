@@ -90,3 +90,15 @@ def test_a_far_voice_at_the_key_press_keeps_its_pre_roll():
     far_voice = (0.004 * rng.standard_normal(4000)).astype(np.float32)
     assert select_preroll(np.concatenate([room, room, far_voice])).size > 0
     assert select_preroll(np.concatenate([room, far_voice, room, room])).size == 0
+
+
+def test_a_word_started_before_the_key_press_is_not_muted_by_the_cue():
+    """The kept pre-roll is the start of the word itself: its level is not the room's level."""
+    from flow.audio.capture import blank_cue
+
+    rng = np.random.default_rng(5)
+    room = (0.0004 * rng.standard_normal(1600)).astype(np.float32)
+    voice = (0.004 * rng.standard_normal(4800 + 3200)).astype(np.float32)
+    audio = np.concatenate([room, voice])  # pre-roll: a little room, then the far voice begins
+    blank_cue(audio, 4800, 3200)
+    assert float(np.sqrt(np.mean(audio[4800:8000] ** 2))) > 0.003  # the word goes on
