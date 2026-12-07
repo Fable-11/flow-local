@@ -5,6 +5,8 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
 
 ## 0.9.1 (not released yet)
 
+- Checks: the automatic checks (style check and tests on Windows) now run on every push and pull
+  request instead of only by hand.
 - Fixed: scrolling a page with the mouse wheel could change a setting when the pointer passed over a
   dropdown, number box or slider. The wheel now always scrolls the page; settings change only by
   clicking, typing or the keyboard.
