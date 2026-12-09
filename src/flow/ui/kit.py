@@ -388,9 +388,7 @@ class WeekChart(QWidget):
             )
         self._paint_card(p, pal, fm, slot, base, bar_tops)
         if self.hasFocus() and self.focused is None:
-            p.setPen(QPen(QColor(pal.border_strong), 1))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            paint_focus_ring(p, self)
         p.end()
 
     def _paint_card(
@@ -624,25 +622,31 @@ STORIES: dict[str, list[str]] = {
 STORY_HOLD_MS = 1600  # each step stays this long: time to read its line
 
 
-class StoryPlayer(QWidget):
-    """Plays a shortcut's story as drawn frames that cross-fade, once, then rests on the last one.
+def paint_focus_ring(painter: QPainter, widget: QWidget) -> None:
+    """A visible focus ring for keyboard users, in the theme's colour."""
+    painter.setOpacity(1.0)
+    painter.setPen(QPen(QColor(current_palette().border_strong), 1))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRoundedRect(QRectF(widget.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
 
-    Click to play it again; the arrow keys step through it by hand. Nothing loops and nothing
-    moves while the player is hidden.
+
+class CrossFadeArt(QWidget):
+    """A drawing from ``ART`` that cross-fades into the next one. It follows the theme, keeps its
+    aspect ratio and shrinks with a narrow window (never below 160 px, never above ``WIDTH``).
+
+    A subclass names the file of the drawing shown now (``art_name``) and calls ``fade_from_here``
+    just before it changes what that is.
     """
 
-    stepChanged = Signal(str, int)
     WIDTH = 340  # logical px at most
 
-    def __init__(self) -> None:
+    def __init__(self, accessible_name: str) -> None:
         super().__init__()
-        self.setAccessibleName("How the selected shortcut works, drawn step by step")
+        self.setAccessibleName(accessible_name)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.story, self.step = "idle", 0
-        self.playing = False
-        self._art: dict[str, QPixmap] = {}
+        self._art: dict[str, QPixmap] = {}  # loaded on first use: most drawings are never seen
         self._old: QPixmap | None = None
         self._mix = 1.0
         self._fade = QVariantAnimation(self)
@@ -651,77 +655,46 @@ class StoryPlayer(QWidget):
         self._fade.setEndValue(1.0)
         self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._fade.valueChanged.connect(self._fading)
-        self._timer = QTimer(self)
-        self._timer.setInterval(STORY_HOLD_MS)
-        self._timer.timeout.connect(self.advance)
-        self.refresh()
         notifier.changed.connect(self.refresh)
 
-    # frames -------------------------------------------------------------------------------
-    def _frame(self, story: str, step: int) -> QPixmap:
-        key = f"{story}-{step}"
-        if key not in self._art:
-            name = "dark" if current_palette() is DARK else "light"
-            self._art[key] = QPixmap(str(ART / f"story-{key}-{name}.png"))
-        return self._art[key]
+    def art_name(self) -> str:  # e.g. "story-push-0"; "-dark.png" or "-light.png" is added
+        raise NotImplementedError
+
+    def current_art(self) -> QPixmap:
+        name = self.art_name()
+        if name not in self._art:
+            theme = "dark" if current_palette() is DARK else "light"
+            self._art[name] = QPixmap(str(ART / f"{name}-{theme}.png"))
+        return self._art[name]
 
     def refresh(self) -> None:
         self._art.clear()
         self._fit_height()
         self.update()
 
-    def current_art(self) -> QPixmap:
-        return self._frame(self.story, self.step)
-
-    # playing ------------------------------------------------------------------------------
-    def play(self, story: str) -> None:
-        if story not in STORIES:
-            return
-        self.story = story
-        self._show(0)
-        self.playing = len(STORIES[story]) > 1
-        if self.playing:
-            self._timer.start()
-
-    def advance(self) -> None:
-        if self.step + 1 >= len(STORIES[self.story]):
-            self.stop()
-            return
-        self._show(self.step + 1)
-        if self.step + 1 >= len(STORIES[self.story]):
-            self.stop()
-
-    def stop(self) -> None:
-        self._timer.stop()
-        self.playing = False
-
-    def _show(self, step: int) -> None:
+    def fade_from_here(self) -> None:
         self._old = self.current_art()
-        self.step = step
         self._fade.stop()
         self._mix = 0.0
         self._fade.start()
-        self.stepChanged.emit(self.story, step)
         self.update()
 
     def _fading(self, value: object) -> None:
         self._mix = float(value)
         self.update()
 
-    # layout and paint ---------------------------------------------------------------------
+    def _shown_width(self, width: int) -> float:
+        return float(min(self.WIDTH, max(160, width)))
+
     def _fit_height(self) -> None:
         art = self.current_art()
         if not art.isNull():
-            w = min(self.WIDTH, max(160, self.width() or self.WIDTH))
+            w = self._shown_width(self.width() or self.WIDTH)
             self.setFixedHeight(round(w * art.height() / art.width()))
 
     def resizeEvent(self, event) -> None:  # noqa: ANN001, N802
         super().resizeEvent(event)
         self._fit_height()
-
-    def hideEvent(self, event) -> None:  # noqa: ANN001, N802
-        self.stop()
-        super().hideEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: ANN001, N802
         art = self.current_art()
@@ -729,17 +702,69 @@ class StoryPlayer(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        w = float(min(self.WIDTH, max(160, self.width())))
+        w = self._shown_width(self.width())
         rect = QRectF((self.width() - w) / 2, 0, w, w * art.height() / art.width())
         if self._mix < 1.0 and self._old is not None and not self._old.isNull():
             painter.setOpacity(1.0 - self._mix)
             painter.drawPixmap(rect, self._old, QRectF(self._old.rect()))
         painter.setOpacity(self._mix)
         painter.drawPixmap(rect, art, QRectF(art.rect()))
-        if self.hasFocus():  # a visible focus ring for keyboard users
-            painter.setOpacity(1.0)
-            painter.setPen(QPen(QColor(current_palette().border_strong), 1))
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+        if self.hasFocus():
+            paint_focus_ring(painter, self)
+
+
+class StoryPlayer(CrossFadeArt):
+    """Plays a shortcut's story as drawn frames that cross-fade, once, then rests on the last one.
+
+    Click to play it again; the arrow keys step through it by hand. Nothing loops and nothing
+    moves while the player is hidden.
+    """
+
+    stepChanged = Signal(str, int)
+    WIDTH = 340
+
+    def __init__(self) -> None:
+        super().__init__("How the selected shortcut works, drawn step by step")
+        self.story, self.step = "idle", 0
+        self._timer = QTimer(self)
+        self._timer.setInterval(STORY_HOLD_MS)
+        self._timer.timeout.connect(self.advance)
+        self.refresh()
+
+    def art_name(self) -> str:
+        return f"story-{self.story}-{self.step}"
+
+    @property
+    def playing(self) -> bool:
+        return self._timer.isActive()
+
+    # playing ------------------------------------------------------------------------------
+    def play(self, story: str) -> None:
+        if story not in STORIES:
+            return
+        self.story = story
+        self._show(0)
+        if len(STORIES[story]) > 1:
+            self._timer.start()
+
+    def advance(self) -> None:
+        last = len(STORIES[self.story]) - 1
+        if self.step < last:
+            self._show(self.step + 1)
+        if self.step >= last:
+            self.stop()
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+    def _show(self, step: int) -> None:
+        self.fade_from_here()
+        self.step = step
+        self.stepChanged.emit(self.story, step)
+
+    def hideEvent(self, event) -> None:  # noqa: ANN001, N802
+        self.stop()
+        super().hideEvent(event)
 
     # input --------------------------------------------------------------------------------
     def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802

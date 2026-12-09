@@ -68,18 +68,13 @@ class SystemIO:
     def __init__(self) -> None:
         self._holder = None
         self._hwnd = 0
-        self._quickest = 1.0  # fastest copy seen in this session, in seconds
-
-    @property
-    def proven_quick(self) -> bool:
-        """True once a copy in this session arrived within QUICK_COPY_S."""
-        return self._quickest <= QUICK_COPY_S
+        self.proven_quick = False  # a copy in this session arrived within QUICK_COPY_S
 
     @contextmanager
     def session(self) -> Iterator[None]:
         winapi.wait_modifiers_released()  # our synthetic keys must not mix with a held Ctrl
         self._hwnd = get_active_app().hwnd
-        self._quickest = 1.0
+        self.proven_quick = False
         with clipboard.preserved_clipboard() as holder:
             self._holder = holder
             yield
@@ -106,7 +101,7 @@ class SystemIO:
                 text = clipboard.get_text()
                 if text in (None, marker):
                     return None  # something else touched the clipboard: no proof of speed
-                self._quickest = min(self._quickest, took)
+                self.proven_quick = self.proven_quick or took <= QUICK_COPY_S
                 return text
             time.sleep(0.008)
         return None

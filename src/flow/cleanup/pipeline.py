@@ -102,7 +102,8 @@ def validate_llm_output(source: str, out: str) -> str | None:
         return "markers changed"
     if sorted(_LINK_TOKEN.findall(source)) != sorted(_LINK_TOKEN.findall(out)):
         return "link placeholder changed"
-    if not _CORRECTION_HINT.search(source):
+    corrected = _CORRECTION_HINT.search(source) is not None  # a self-correction may drop words
+    if not corrected:
         out_words = set(_words(out))
         lost = sorted(w for w in set(_words(source)) & _PROTECTED if w not in out_words)
         if lost:
@@ -118,15 +119,15 @@ def validate_llm_output(source: str, out: str) -> str | None:
         return "content changed (possible answer or hallucination)"
     if _invented_words(source, out) >= MAX_INVENTED_WORDS:
         return "added words that were not said"
-    if not _CORRECTION_HINT.search(source) and _completed_ending(source, out):
+    if not corrected and _completed_ending(source, out):
         return "finished a sentence that was cut off"
-    if not _CORRECTION_HINT.search(source) and _kept_in_order(source, out) < MIN_KEPT_IN_ORDER:
+    if not corrected and _kept_in_order(source, out) < MIN_KEPT_IN_ORDER:
         return "moved the words around"
     if _LIST_LINE.search(out) and not _LIST_LINE.search(format_lists(source)):
         return "made a list that was not dictated"
-    if not _CORRECTION_HINT.search(source) and _swapped_person(source, out):
+    if not corrected and _swapped_person(source, out):
         return "swapped who is speaking or spoken to"
-    if not _CORRECTION_HINT.search(source) and _dropped_negation(source, out):
+    if not corrected and _dropped_negation(source, out):
         return "dropped a not or never"
     return None
 

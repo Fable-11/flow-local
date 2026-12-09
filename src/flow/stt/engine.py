@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import functools
 import gc
 import logging
 import os
@@ -9,6 +11,7 @@ import re
 import site
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,22 +106,32 @@ def gpu_memory_mb() -> int | None:
     return _gpu_mb or None
 
 
-def _nvml_free_mb() -> int | None:
-    """Free video memory straight from the NVIDIA driver library (about a millisecond)."""
-    import ctypes
+class _NvmlMemory(ctypes.Structure):
+    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong),
+                ("used", ctypes.c_ulonglong)]
 
-    class Memory(ctypes.Structure):
-        _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong),
-                    ("used", ctypes.c_ulonglong)]
 
+@functools.cache
+def _nvml():  # noqa: ANN202
+    """The NVIDIA driver library, opened once (None without an NVIDIA driver)."""
     try:
-        nvml = ctypes.WinDLL("nvml.dll") if sys.platform == "win32" else ctypes.CDLL(
+        return ctypes.WinDLL("nvml.dll") if sys.platform == "win32" else ctypes.CDLL(
             "libnvidia-ml.so.1"
         )
+    except OSError:
+        return None
+
+
+def _nvml_free_mb() -> int | None:
+    """Free video memory straight from the NVIDIA driver library (about a millisecond)."""
+    nvml = _nvml()
+    if nvml is None:
+        return None
+    try:
         if nvml.nvmlInit_v2() != 0:
             return None
         handle = ctypes.c_void_p()
-        mem = Memory()
+        mem = _NvmlMemory()
         try:
             if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) != 0:
                 return None
@@ -287,20 +300,18 @@ def prompt_echo(text: str, prompt: str | None) -> bool:
     if not text or not prompt:
         return False
     words = _normal(text).split()
-    terms = [_normal(t) for t in prompt.split(",") if _normal(t)]
+    terms = [t for t in map(_normal, prompt.split(",")) if t]
     vocab = {w for t in terms for w in t.split()}
     unique = set(words)
     if not words or sum(w in vocab for w in unique) / len(unique) < ECHO_SHARE:
         return False
-    if max(words.count(w) for w in unique) >= ECHO_LOOP:
+    if max(Counter(words).values()) >= ECHO_LOOP:
         return True
     if text.rstrip().endswith(",") and len(" ".join(words)) <= ECHO_SHORT:
         return True
-    parts = [_normal(p) for p in text.split(",") if _normal(p)]
-    for start in range(len(terms) - ECHO_RUN + 1):
-        if len(parts) >= ECHO_RUN and parts == terms[start : start + len(parts)]:
-            return True
-    return False
+    parts = [p for p in map(_normal, text.split(",")) if p]
+    n = len(parts)
+    return n >= ECHO_RUN and any(parts == terms[s : s + n] for s in range(len(terms) - n + 1))
 
 
 def build_initial_prompt(words: list[str], limit_chars: int = 400) -> str | None:
