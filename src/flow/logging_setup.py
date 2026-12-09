@@ -8,6 +8,7 @@ import logging.handlers
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -25,6 +26,29 @@ def log_path() -> Path:
     return log_dir() / "flow.log"
 
 
+TEXT_FREE_MARK = "no-dictation-text"  # logs written before 0.9.2 held what was said
+
+
+def forget_old_logs(folder: Path | None = None) -> int:
+    """Delete log files from versions that wrote dictated text into them. Runs once per computer.
+
+    Returns how many files were removed. From this version on, the log holds sizes and timings only.
+    """
+    folder = folder or log_dir()
+    mark = folder / TEXT_FREE_MARK
+    if mark.exists():
+        return 0
+    removed = 0
+    for old in folder.glob("flow.log*"):
+        try:
+            old.unlink()
+            removed += 1
+        except OSError:  # in use by another copy of the app: it is cleared on the next start
+            return removed
+    mark.write_text("Logs in this folder hold no dictated text.", encoding="utf-8")
+    return removed
+
+
 def setup_logging(level: int = logging.INFO, to_console: bool = True) -> Path:
     """Configure logging once. Safe to call repeatedly. Returns the log file path."""
     global _configured, _fault_file
@@ -32,6 +56,7 @@ def setup_logging(level: int = logging.INFO, to_console: bool = True) -> Path:
     if _configured:
         return path
     _configured = True
+    forget_old_logs(path.parent)
     root = logging.getLogger()
     root.setLevel(level)
     handlers: list[logging.Handler] = [
@@ -64,3 +89,27 @@ def setup_logging(level: int = logging.INFO, to_console: bool = True) -> Path:
     except OSError:
         pass
     return path
+
+
+def log_health(path: Path | None = None) -> str:
+    """One line for `doctor`: is the log being written, and does it hold problems?
+
+    Counts only; no line of the log is quoted.
+    """
+    path = path or log_path()
+    if not path.exists() or path.stat().st_size == 0:
+        return "nothing written yet (start the app once)"
+    age_s = max(0.0, time.time() - path.stat().st_mtime)
+    if age_s < 3600:
+        when = f"{int(age_s // 60)} min ago"
+    elif age_s < 172_800:
+        when = f"{int(age_s // 3600)} h ago"
+    else:
+        when = f"{int(age_s // 86_400)} days ago"
+    problems = 0
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if " ERROR " in line or " CRITICAL " in line:
+                problems += 1
+    note = "no errors in it" if not problems else f"{problems} error line(s) in it"
+    return f"last written {when}, {note}"

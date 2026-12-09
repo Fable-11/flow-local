@@ -62,7 +62,10 @@ class Rig:
         w.machine = HotkeyMachine(now=self.clock)
         self.finished = []
         self.commands = []
-        w._finish = lambda audio: self.finished.append(audio)
+        self.targets = []
+        w._finish = lambda audio, translate_to=None: (
+            self.finished.append(audio), self.targets.append(translate_to)
+        )
         w._finish_command = lambda audio: self.commands.append(audio)
         self.w = w
 
@@ -90,6 +93,18 @@ def test_push_to_talk_hold_and_release_inserts_once(rig):
     rig.clock.advance(1.0)
     rig.release("win", "ctrl")
     assert len(rig.finished) == 1 and not rig.w.recording and not rig.w.machine.active
+
+
+def test_translate_shortcut_sends_the_speech_to_be_translated(rig):
+    rig.press("ctrl", "win", "shift")
+    assert rig.w.recording and rig.w.translate_mode
+    rig.clock.advance(1.0)
+    rig.release("shift", "win", "ctrl")
+    assert len(rig.finished) == 1 and rig.targets == ["en"]
+    rig.press("ctrl", "win")  # plain push-to-talk afterwards is not translated
+    rig.clock.advance(1.0)
+    rig.release("win", "ctrl")
+    assert rig.targets == ["en", None]
 
 
 def test_hands_free_start_keeps_recording_after_keys_are_released(rig):

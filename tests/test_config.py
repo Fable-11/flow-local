@@ -3,6 +3,7 @@ import sys
 import pytest
 
 from flow.config import Settings, load_settings, save_settings, settings_from_dict
+from flow.hotkeys.bindings import DEFAULT_BINDINGS, find_conflicts
 from flow.store.db import Database
 from flow.store.settings_repo import SettingsRepo
 
@@ -75,3 +76,16 @@ def test_app_styles_sanitised():
     raw = {"WhatsApp.exe": "casual", "x.exe": "nonsense", "y.exe": 3}
     s = settings_from_dict({"app_styles": raw})
     assert s.app_styles == {"whatsapp.exe": "casual"}
+
+
+def test_a_new_shortcut_does_not_take_a_chord_the_user_chose():
+    """translate was added with ctrl+win+shift; a user who had put Fix last there keeps it."""
+    s = settings_from_dict({"bindings": {"fix_last": "ctrl+win+shift"}})
+    assert s.bindings["fix_last"] == "ctrl+win+shift"
+    assert s.bindings["translate"] != "ctrl+win+shift"
+    assert not find_conflicts(s.bindings)
+
+
+def test_shortcuts_without_a_clash_keep_their_defaults():
+    s = settings_from_dict({"bindings": {"push_to_talk": "ctrl+alt+space"}})
+    assert s.bindings["translate"] == DEFAULT_BINDINGS["translate"]

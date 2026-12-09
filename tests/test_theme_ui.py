@@ -204,6 +204,12 @@ def test_settings_page_fits_without_horizontal_scroll_in_both_themes(qtbot, ctx,
     hub.show_page("Settings")
     qtbot.wait(50)
     assert hub.pages["Settings"].scroll.horizontalScrollBar().maximum() == 0
+    hub.show_page("Home")  # the shortcut drawing shrinks with the window too
+    hub.pages["Home"].show_story("hands_free")
+    qtbot.wait(50)
+    home = hub.pages["Home"]
+    assert home.shortcut_panel.width() <= home.width()
+    assert home.story.width() <= home.shortcut_panel.width()
 
 
 def test_empty_pages_teach_instead_of_showing_a_blank_table(qtbot, ctx):

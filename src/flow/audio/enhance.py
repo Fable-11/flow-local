@@ -24,6 +24,7 @@ MAX_GAIN_DB = 40.0  # never boost more than 100x
 ABSOLUTE_FLOOR = 0.0005  # peak below this is a muted or disconnected microphone
 MIN_SNR_DB = 1.5  # speech must sit at least this far above the noise floor
 DENOISE_ABOVE_GAIN_DB = 12.0  # light noise reduction only when a big boost would amplify noise
+NOISY_SNR_DB = 10.0  # below this, measured noise-only recordings sat; speech from afar 26+
 
 
 @dataclass(frozen=True)

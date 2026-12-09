@@ -221,6 +221,10 @@ QFrame#ToneCard[selected="true"] {{ background: {p.raised}; border: 1px solid {p
 QFrame#Divider {{ background: {p.border}; border: none; min-height: 1px; max-height: 1px; }}
 QFrame#VDivider {{ background: {p.border}; border: none; min-width: 1px; max-width: 1px; }}
 QPlainTextEdit#NoteEditor {{ border: none; background: transparent; padding: 16px; border-radius: 0; }}
+QFrame#StoryRow {{ background: transparent; border: 1px solid transparent; border-radius: 8px; }}
+QFrame#StoryRow[clickable="true"]:hover {{ background: {p.surface_hover}; }}
+QFrame#StoryRow[selected="true"] {{ background: {p.raised}; border-color: {p.border}; }}
+QFrame#StoryRow:focus {{ border-color: {p.border_strong}; }}
 QFrame#KeyCap {{ background: {p.bg}; border: 1px solid {p.border_strong}; border-bottom-width: 2px;
                  border-radius: {RADIUS_CHIP}px; }}
 QFrame#KeyCap QLabel {{ font-size: {SIZE_CAPTION}px; font-weight: 600; background: transparent; }}
@@ -240,9 +244,11 @@ QPushButton[variant="primary"]:disabled {{ background: {p.border}; color: {p.mut
 QPushButton[variant="ghost"] {{ background: transparent; border: 1px solid transparent; }}
 QPushButton[variant="ghost"]:hover {{ background: {p.surface_hover}; }}
 QPushButton[variant="danger"] {{ color: {p.danger}; }}
+QPushButton[variant="danger"]:disabled {{ color: {p.muted}; }}
 QPushButton[variant="chip"] {{ background: {p.surface}; color: {p.secondary}; border: 1px solid {p.border};
                                border-radius: 14px; padding: 4px 12px; min-height: 18px; }}
 QPushButton[variant="chip"]:hover {{ color: {p.text}; border-color: {p.border_strong}; }}
+QPushButton[variant="chip"]:checked {{ background: {p.raised}; color: {p.text}; border-color: {p.border_strong}; }}
 
 /* ---- inputs ---- */
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {{

@@ -41,10 +41,9 @@ _NAMES: list[tuple[re.Pattern[str], str]] = [
 
 
 # -- look-alike words: the speech model writes the letter or pronoun it hears -------------------
-_EYE_BEFORE = (
-    r"(?:my|your|his|her|their|our|its|the|an?|left|right|both|one|each|human|naked|black|"
-    r"bloodshot|red|dry|good|bad|weak|blind|lazy|pink)"
-)
+# Only words after which a pronoun can never come. "the one I want", "very good I want",
+# "top left is" all happen in real speech: on real use the wider list was wrong 13 times out of 13.
+_EYE_BEFORE = r"(?:[Mm]y|[Yy]our|[Tt]heir|[Oo]ur)"  # not "her": "I told her I would"
 _EYE_AFTER = r"(?:drops|lashes|brows|lids|sockets)"
 _QUEUE_BEFORE = (
     r"(?:message|job|task|priority|print|work|event|request|retry|circular|blocking|fifo|lifo|"
@@ -55,8 +54,9 @@ _NOT_THE_LETTER = r"(?!\s+(?:key|button|letter|section|sign|symbol|and\s+a\b|&|t
 # (pattern, replacement template). Each only fires where the letter/pronoun makes no sense.
 _LOOKALIKES: list[tuple[re.Pattern[str], str]] = [
     # eye / eyes: "my I", "the left I", "I drops" -- a pronoun never follows these words
-    (re.compile(rf"\b({_EYE_BEFORE})\s+I\b(?!\s+in\s+(?:the|team))", re.I), r"\1 eye"),
-    (re.compile(rf"\b({_EYE_BEFORE})\s+Is\b", re.I), r"\1 eyes"),
+    # ... but not the start of an abbreviation: "my I.D.", "our I.T. team", "their I/O"
+    (re.compile(rf"\b({_EYE_BEFORE})\s+I\b(?![./&-]\w)(?!\s+in\s+(?:the|team))"), r"\1 eye"),
+    (re.compile(rf"\b({_EYE_BEFORE})\s+Is\b"), r"\1 eyes"),
     (re.compile(rf"\bI\s+({_EYE_AFTER})\b"), r"eye \1"),
     # queue / queues: the letter Q where a line or a data structure is meant
     (re.compile(rf"\b({_QUEUE_BEFORE})\s+Q(s?)\b", re.I), r"\1 queue\2"),

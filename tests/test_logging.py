@@ -57,3 +57,31 @@ def test_uncaught_exceptions_are_logged(isolated):
         h.flush()
     text = path.read_text("utf-8")
     assert "uncaught exception in thread boom-thread" in text and "thread exploded" in text
+
+
+def test_logs_from_older_versions_are_deleted_once(tmp_path):
+    from flow.logging_setup import TEXT_FREE_MARK, forget_old_logs
+
+    (tmp_path / "flow.log").write_text("raw='something that was said'", encoding="utf-8")
+    (tmp_path / "flow.log.1").write_text("older", encoding="utf-8")
+    (tmp_path / "crash.log").write_text("kept", encoding="utf-8")
+    assert forget_old_logs(tmp_path) == 2
+    assert not (tmp_path / "flow.log").exists() and (tmp_path / "crash.log").exists()
+    assert (tmp_path / TEXT_FREE_MARK).exists()
+    (tmp_path / "flow.log").write_text("5 words -> 5 words", encoding="utf-8")
+    assert forget_old_logs(tmp_path) == 0  # only the first time
+    assert (tmp_path / "flow.log").exists()
+
+
+def test_log_health_counts_problems_without_quoting_the_log(tmp_path):
+    from flow.logging_setup import log_health
+
+    path = tmp_path / "flow.log"
+    assert "nothing written yet" in log_health(path)
+    path.write_text(
+        "2026-01-01 10:00:00,000 INFO flow.app: [en] 5 words -> 5 words\n"
+        "2026-01-01 10:00:01,000 ERROR flow.app: handler failed\n",
+        encoding="utf-8",
+    )
+    line = log_health(path)
+    assert "0 min ago" in line and "1 error line(s)" in line and "handler failed" not in line

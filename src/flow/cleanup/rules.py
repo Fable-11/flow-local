@@ -64,7 +64,11 @@ def _spoken_commands(text: str, opts: RuleOptions) -> str:
 
 # -- fillers ----------------------------------------------------------------------------------
 _EN_FILLER = r"(?:um+|uh+|uhm+|erm+|er|hmm+)"
-_FILLER_SIMPLE = re.compile(rf",?\s*(?<!\w){_EN_FILLER}(?!\w)[,.]?(?=\s|$)", _F)
+# A filler may be followed by a comma or full stop, or by an ellipsis (a trailing-off "uh...").
+_FILLER_SIMPLE = re.compile(
+    rf",?\s*(?<!\w)(?P<word>{_EN_FILLER})(?!\w)(?:(?P<dots>\.\.\.|…)|[,.]?(?=\s|$))", _F
+)
+_NAME_AFTER = re.compile(r"\s+(?!I\b|I')[A-Z][a-z]")  # "Um Kulthum": a name, not a hesitation
 _FILLER_PHRASE = re.compile(
     r"(?:(?<=,)|(?<=^)|(?<=[.!?]))\s*(?:you\s+know|like|i\s+mean)\s*,\s*", _F
 )
@@ -77,7 +81,24 @@ _STUTTER_KEEP = {"had", "that", "is", "very", "no", "bye", "so", "well", "knock"
 
 
 def _fillers(text: str) -> str:
-    text = _FILLER_SIMPLE.sub(" ", text)
+    def _drop(m: re.Match[str]) -> str:
+        # a capitalised "Um" straight before a capitalised word is left alone: it may be a name
+        word = m.group("word")
+        if word[0] == "U" and word.lower().startswith("um") and m.group(0).strip() == word:
+            if _NAME_AFTER.match(text, m.end()):
+                return m.group(0)
+        if m.group("dots"):
+            # "uh..." ends a sentence only when the speaker trails off: nothing follows, or a new
+            # sentence starts. Mid-sentence ("the price is uh... ten dollars") it is just a pause.
+            before = text[: m.start()].rstrip()
+            after = text[m.end() :].lstrip()
+            ends = not after or after[0].isupper()
+            if ends and before and before[-1] not in ".!?\n":
+                return ". "
+            return " "
+        return " "
+
+    text = _FILLER_SIMPLE.sub(_drop, text)
     text = _FILLER_BRACKETED.sub(" ", text)
     text = _FILLER_PHRASE.sub(" ", text)
     text = _AR_HESITATION.sub(" ", text)
@@ -186,21 +207,36 @@ _ORDINALS = [
     (r"sixth(?:ly)?", r"سادس[اً]?[ًا]?"),
 ]
 _ORD_RE = [re.compile(rf"(?<![\w])(?:{en}|{ar})(?![\w])", _F) for en, ar in _ORDINALS]
+MIN_LIST_ITEMS = 3  # "first we eat, second we rest" is usually a sentence; three items is a list
+# "the first page", "my second try", "at first", "one second": the ordinal describes something
+_DESCRIBES = re.compile(
+    r"(?:\b(?:the|a|an|my|your|his|her|our|their|its|this|that|at|each|every|one|two|very|"
+    r"same|whose|which)|\d)\s+$",
+    _F,
+)
+_CONNECTOR = re.compile(r"^(?:and|then|or|so|و|ثم)$", _F)
 
 
-def _lists(text: str) -> str:
+def _marker(rx: re.Pattern[str], text: str, pos: int) -> re.Match[str] | None:
+    for found in rx.finditer(text, pos):
+        if not _DESCRIBES.search(text, 0, found.start()):
+            return found
+    return None
+
+
+def format_lists(text: str) -> str:
+    """A spoken list ("first ... second ... third ...") as numbered lines. Unsure: left alone."""
     if re.search(r"(?m)^\s*(?:\d+\.|[-*•])\s", text):
         return text  # already formatted
-    # two or more consecutive ordinals starting at "first" are strong evidence of a list
     marks: list[tuple[int, int]] = []
     pos = 0
     for rx in _ORD_RE:
-        found = rx.search(text, pos)
+        found = _marker(rx, text, pos)
         if not found:
             break
         marks.append((found.start(), found.end()))
         pos = found.end()
-    if len(marks) < 2:
+    if len(marks) < MIN_LIST_ITEMS:
         return text
     pre = text[: marks[0][0]].rstrip()
     items = []
@@ -208,10 +244,9 @@ def _lists(text: str) -> str:
         stop = marks[i + 1][0] if i + 1 < len(marks) else len(text)
         item = text[end:stop].strip(" \t,:;.،")
         item = re.sub(r"\s+(?:and|then|و)$", "", item, flags=re.I).strip(" ,.;")
-        if item:
-            items.append(item)
-    if len(items) < 2:
-        return text
+        if not item or _CONNECTOR.match(item):
+            return text  # "first and second": the words are being talked about, not used
+        items.append(item)
     body = "\n".join(f"{i}. {it}" for i, it in enumerate(items, 1))
     return f"{pre}\n{body}" if pre else body
 
@@ -219,7 +254,7 @@ def _lists(text: str) -> str:
 # -- post processing ------------------------------------------------------------------------
 _SPACE_BEFORE_PUNCT = re.compile(r"\s+([,.;:!?،؛؟…])")
 _SPACE_AFTER_PUNCT = re.compile(r"([,;!?،؛؟])(?=[^\s\d\"')\]}.,;:!?،؛؟])")
-_SENT_START = re.compile(r"(^|[.!?؟]\s+|\n\s*)([a-z])")
+_SENT_START = re.compile(r"(^|(?<!\.\.)[.!?؟]\s+|\n\s*)([a-z])")  # not after a "..." pause
 _LOWER_I = re.compile(r"(?<![\w'])i(?=(?:'(?:m|ll|ve|d))?(?![\w']))")
 _AR_CHAR = re.compile(rf"[{_AR}]")
 
@@ -241,7 +276,11 @@ def _tidy(text: str) -> str:
     text = _SPACE_BEFORE_PUNCT.sub(r"\1", text)
     text = _SPACE_AFTER_PUNCT.sub(r"\1 ", text)
     text = re.sub(r",\s*([.!?،؟])", r"\1", text)
-    text = re.sub(r"([.!?])\1+", r"\1", text)
+    text = re.sub(r"([!?])\1+", r"\1", text)
+    # a pause written as "..." stays (making it "." starts a sentence nobody said); ".." and
+    # "...." are typing slips
+    text = re.sub(r"(?<!\.)\.\.(?!\.)", ".", text)
+    text = re.sub(r"\.{4,}", "...", text)
     return text.strip()
 
 
@@ -257,7 +296,7 @@ def apply_post(text: str, opts: RuleOptions | None = None) -> str:
     text = _tidy(text)
     text = _arabic_punct(text)
     if opts.lists:
-        text = _lists(text)
+        text = format_lists(text)
     text = _sentinels_to_text(text)
     text = _tidy_lines(text)
     if opts.capitalize:

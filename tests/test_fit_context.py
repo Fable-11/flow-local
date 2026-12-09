@@ -233,3 +233,60 @@ def test_a_lost_key_never_leaves_text_selected_for_the_paste_to_replace(lost):
     editor = DroppedKey(lost, "the software. At all", 13)
     read_around("chrome.exe", editor)
     assert editor.anchor == editor.caret  # nothing is selected, so the paste replaces nothing
+
+
+class QuickEditor(FakeEditor):
+    """An app whose copies arrive at once: it has proven itself quick within this probe."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.timeouts = []
+
+    @property
+    def proven_quick(self):
+        return self.copies > 0 and any(t is None for t in self.timeouts)
+
+    def copy(self, timeout=None):
+        self.timeouts.append(timeout)
+        return super().copy(timeout)
+
+
+def test_a_quick_app_gets_a_short_second_look_at_the_end_of_the_text():
+    from flow.insert.caret import COPY_TIMEOUT_S, SLOW_COPY_TIMEOUT_S
+
+    editor = QuickEditor("Please check the file", 21)  # cursor at the very end, as in a chat box
+    got = read_around("chrome.exe", editor)
+    assert got is not None and (got.before, got.after) == ("ile", "")
+    assert SLOW_COPY_TIMEOUT_S not in editor.timeouts  # no half-second wait for nothing
+    assert COPY_TIMEOUT_S in editor.timeouts  # but it still looked twice
+    assert editor.anchor == editor.caret == 21
+
+
+def test_an_app_not_yet_proven_quick_keeps_the_patient_second_look():
+    from flow.insert.caret import SLOW_COPY_TIMEOUT_S
+
+    class Unproven(QuickEditor):
+        proven_quick = False
+
+    editor = Unproven("Please check the file", 21)
+    read_around("chrome.exe", editor)
+    assert SLOW_COPY_TIMEOUT_S in editor.timeouts
+
+
+def test_only_a_real_copy_proves_an_app_quick(monkeypatch):
+    """A clipboard tool rewriting the clipboard at once must not make a slow app look quick."""
+    import flow.insert.caret as caret
+
+    io = caret.SystemIO()
+    io._holder = type("H", (), {"seq": 0})()
+    seqs = iter(range(1, 100))
+    monkeypatch.setattr(caret.clipboard, "set_text", lambda text: 0)
+    monkeypatch.setattr(caret.clipboard, "sequence_number", lambda: next(seqs))
+    monkeypatch.setattr(caret.winapi, "chord", lambda keys: None)
+    monkeypatch.setattr(caret.time, "sleep", lambda s: None)
+    monkeypatch.setattr(caret.clipboard, "get_text", lambda: None)  # nothing was really copied
+    assert io.copy() is None
+    assert not io.proven_quick
+    monkeypatch.setattr(caret.clipboard, "get_text", lambda: "abc")  # a real, quick copy
+    assert io.copy() == "abc"
+    assert io.proven_quick

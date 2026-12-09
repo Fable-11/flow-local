@@ -42,3 +42,14 @@ def test_detect_reports_real_numbers_on_this_machine():
     assert system_ram_gb() > 1
     hw = detect()
     assert isinstance(hw.has_cuda, bool) and hw.ram_gb > 1
+
+
+
+def test_balanced_memory_keeps_the_speech_model_ready():
+    """Reloading it after every break cost several seconds on the next dictation (113 times in
+    two weeks of real use); only the large AI model is let go when idle."""
+    from flow.config import MEMORY_MODES
+
+    _label, speech_unload_min, ai_keep_min = MEMORY_MODES["balanced"]
+    assert speech_unload_min == 0 and ai_keep_min > 0
+    assert MEMORY_MODES["low"][1] > 0  # the lowest-memory mode still frees everything

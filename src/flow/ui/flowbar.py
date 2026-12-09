@@ -4,22 +4,30 @@ from __future__ import annotations
 
 import collections
 import ctypes
+import logging
 import sys
 import time
 
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
+from shiboken6 import isValid
 
 from flow.ui.kit import level_from_rms, paint_trace
 from flow.ui.screens import PREFIX, find_screen
 from flow.ui.theme import DARK
+
+log = logging.getLogger(__name__)
 
 STATES = (
     "idle", "loading", "recording", "handsfree", "command", "processing", "done", "error",
     "suggest",
 )
 SUGGEST_SECONDS = 10
+KEEP_SHOWN_MS = 2000  # how often the bars check that Windows still shows them
+REBUILD_EVERY_S = 60  # at most one rebuilt bar window a minute
+REBUILD_MAX_WAIT_S = 1800  # a reading that rebuilding never fixes is checked this rarely
+PILL_CONTRAST = 10  # the idle pill differs this much (RGB sum) from the screen beside it
 
 # (width, height) of the pill per state; error/loading widen to fit their text.
 _SIZES = {
@@ -61,6 +69,11 @@ CHECK_S = 0.22  # the check mark draws itself
 _CLICKABLE = ("recording", "handsfree", "command", "suggest")
 
 
+def _native_windows() -> bool:
+    """Real Windows windows (not the offscreen platform tests use), so a window handle is real."""
+    return sys.platform == "win32" and QGuiApplication.platformName() == "windows"
+
+
 class FlowBar(QWidget):
     clicked = Signal()  # user clicked the pill while it was recording
     accepted = Signal()  # user pressed Add on a dictionary suggestion
@@ -94,6 +107,7 @@ class FlowBar(QWidget):
         self._idle_timer.setSingleShot(True)
         self._idle_timer.timeout.connect(self._timed_out)
         self._suggest_t0 = 0.0
+        self.paints = 0  # how often Qt painted it (diagnosis)
         self._prev_state, self._prev_text = "idle", ""
         self._changed_at = 0.0
         self._add_rect = QRectF()
@@ -138,11 +152,55 @@ class FlowBar(QWidget):
         return self._state
 
     def reposition(self) -> None:
+        pos = self.expected_pos()
+        if pos is not None:
+            self.move(*pos)
+
+    def expected_pos(self) -> tuple[int, int] | None:
         screen = self._screen or QGuiApplication.primaryScreen()
         if screen is None:
-            return
+            return None
         geo = screen.availableGeometry()
-        self.move(geo.center().x() - self.W // 2, geo.bottom() - self.H + 1)
+        return geo.center().x() - self.W // 2, geo.bottom() - self.H + 1
+
+    def pill_on_screen(self) -> bool | None:
+        """Whether the idle pill is really on the screen: its middle must differ from the screen
+        just beside it. None when that cannot be read (not on real Windows, or not idle)."""
+        if not _native_windows() or self._state != "idle" or not self.isVisible():
+            return None
+        screen = self._screen or QGuiApplication.primaryScreen()
+        if screen is None:
+            return None
+        sg = screen.geometry()
+        x = self.x() + self.W // 2 - sg.x()
+        y = self.y() + self.H - 8 - int(self._h / 2) - 1 - sg.y()
+        img = screen.grabWindow(0, x - 60, y, 61, 1).toImage()
+        if img.width() < 2:
+            return None
+        # the grab is in device pixels: at 200% scaling it is 122 wide, so read its two ends
+        a, b = QColor(img.pixel(img.width() - 1, 0)), QColor(img.pixel(0, 0))
+        diff = abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue())
+        return diff >= PILL_CONTRAST
+
+    # -- staying on top ------------------------------------------------------------------
+    def is_on_top(self) -> bool:
+        """Whether Windows still keeps this bar above normal windows (always True elsewhere)."""
+        if not _native_windows() or not self.isVisible():
+            return True
+        user32 = ctypes.WinDLL("user32")
+        user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.GetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        return bool(user32.GetWindowLongPtrW(int(self.winId()), -20) & 0x8)  # WS_EX_TOPMOST
+
+    def put_on_top(self) -> None:
+        if not _native_windows() or not self.isVisible():
+            return
+        user32 = ctypes.WinDLL("user32")
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [
+            ctypes.c_uint
+        ]
+        # HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER
+        user32.SetWindowPos(int(self.winId()), ctypes.c_void_p(-1), 0, 0, 0, 0, 0x213)
 
     # -- Windows click-through / no-activate ---------------------------------------------
     def showEvent(self, event) -> None:  # noqa: ANN001, N802
@@ -210,6 +268,7 @@ class FlowBar(QWidget):
 
     # -- painting ------------------------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: ANN001, N802
+        self.paints += 1
         if self._state == "idle" and not self.idle_visible and self._h <= 7:
             return
         p = QPainter(self)
@@ -373,6 +432,22 @@ def screen_under_cursor():  # noqa: ANN201
     return QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
 
 
+def fullscreen_app() -> bool:
+    """True while a full-screen game, video or presentation is in front: the bar is covered on
+    purpose then, so a blank look means nothing."""
+    if sys.platform != "win32":
+        return False
+    state = ctypes.c_int(0)
+    try:
+        if ctypes.WinDLL("shell32").SHQueryUserNotificationState(ctypes.byref(state)) != 0:
+            return False
+    except (OSError, AttributeError):
+        return False
+    # locked or screensaver, busy (full screen), Direct3D full screen, presenting, a full-screen
+    # Store app
+    return state.value in (1, 2, 3, 4, 7)
+
+
 def main_screen():  # noqa: ANN201
     """The monitor Windows treats as the main display."""
     return QGuiApplication.primaryScreen()
@@ -400,6 +475,24 @@ class FlowBarGroup(QObject):
             app.screenAdded.connect(lambda _s: self.sync())
             app.screenRemoved.connect(lambda _s: self.sync())
         self.sync()
+        # Sleep, wake, a monitor switching off, a resolution change or a full-screen app can hide,
+        # move or demote a bar while nothing is dictated, and an idle bar does not redraw itself.
+        self._logged_at = -1e9
+        # Windows can keep a bar "shown" while its picture is gone (seen after the video card ran
+        # out of memory): the screen itself is checked, and a blank bar is repaired step by step.
+        self.looks_drawn = FlowBar.pill_on_screen
+        self.fullscreen_app = fullscreen_app
+        # per screen: blank looks in a row, when its bar was last rebuilt, and how long to wait
+        # before the next rebuild. One screen reading fine must not reset another's back-off.
+        self._blank: dict[int, int] = {}
+        self._rebuilt_at: dict[int, float] = {}
+        self._rebuild_wait: dict[int, float] = {}
+        self._now = time.monotonic
+        self.heals: list[str] = []  # what was done, for the log and the tests
+        self._watch = QTimer(self)
+        self._watch.setInterval(KEEP_SHOWN_MS)
+        self._watch.timeout.connect(self.keep_shown)
+        self._watch.start()
 
     @property
     def bars(self) -> list[FlowBar]:
@@ -416,18 +509,109 @@ class FlowBarGroup(QObject):
         known = [s for s, _b in self._bars]
         for screen in current:
             if screen not in known:
-                bar = FlowBar(screen)
-                bar.idle_visible = self.idle_visible
-                bar.clicked.connect(self.clicked)
-                bar.accepted.connect(lambda: self._answered(self.suggestionAccepted))
-                bar.dismissed.connect(lambda: self._answered(self.suggestionDismissed))
-                bar.expired.connect(self._expired)
-                self._bars.append((screen, bar))
+                self._bars.append((screen, self._new_bar(screen)))
         self._apply()
+
+    def _new_bar(self, screen) -> FlowBar:  # noqa: ANN001
+        bar = FlowBar(screen)
+        bar.idle_visible = self.idle_visible
+        bar.clicked.connect(self.clicked)
+        bar.accepted.connect(lambda: self._answered(self.suggestionAccepted))
+        bar.dismissed.connect(lambda: self._answered(self.suggestionDismissed))
+        bar.expired.connect(self._expired)
+        return bar
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         self._apply()
+
+    def keep_shown(self) -> list[FlowBar]:
+        """Put back any bar that should be showing but was hidden, moved or pushed under other
+        windows, and redraw it. Leaves the state alone. Returns the bars it had to repair."""
+        if self.mode == "active" and self._active is not None:
+            # keep the screen the last state change picked; following the pointer here would
+            # show a bar on every monitor it passes over, and never hide the old ones
+            target = self._active
+        else:
+            target = self._target_screen()
+        repaired = []
+        for screen, bar in self._bars:
+            if not isValid(bar) or (target is not None and screen != target):
+                continue
+            problems = []
+            if not bar.isVisible():
+                bar.show()
+                problems.append("hidden")
+            pos = bar.expected_pos()
+            if pos is not None and (bar.x(), bar.y()) != pos:
+                bar.move(*pos)
+                problems.append("moved")
+            if not bar.is_on_top():
+                bar.put_on_top()
+                problems.append("under other windows")
+            bar.update()  # an idle bar paints nothing by itself; a lost picture comes back
+            if self._state == "idle" and self.idle_visible and not problems:
+                fixed = self._check_picture(screen, bar)
+                if fixed:
+                    problems.append(fixed)
+            if problems:
+                repaired.append(bar)
+                now = time.monotonic()
+                if now - self._logged_at > 60:  # evidence for the log, without filling it
+                    self._logged_at = now
+                    log.info("flow bar was %s; put back", ", ".join(problems))
+        return repaired
+
+    def _check_picture(self, screen, bar: FlowBar) -> str:  # noqa: ANN001
+        """Look at the screen; after two blank looks in a row, repair: repaint, then hide and
+        show, then rebuild the window. Returns what was done, or an empty string."""
+        if self.fullscreen_app():
+            return ""
+        key = id(screen)
+        drawn = self.looks_drawn(bar)
+        if drawn is None or drawn:
+            self._blank.pop(key, None)
+            if drawn:  # the picture is there: a later failure starts from scratch
+                self._rebuild_wait.pop(key, None)
+                self._rebuilt_at.pop(key, None)
+            return ""
+        blank = self._blank[key] = self._blank.get(key, 0) + 1
+        if blank < 2:
+            return ""
+        if blank == 2:
+            bar.repaint()
+            done = "repaint"
+        elif blank == 3:
+            bar.hide()
+            bar.show()
+            done = "hide and show"
+        else:
+            last = self._rebuilt_at.get(key)
+            wait = self._rebuild_wait.get(key, REBUILD_EVERY_S)
+            if last is not None and self._now() - last < wait:
+                return ""
+            if last is not None:  # the last rebuild did not help: look less often
+                self._rebuild_wait[key] = min(wait * 2, REBUILD_MAX_WAIT_S)
+            self._rebuilt_at[key] = self._now()
+            self._rebuild(screen, bar)
+            self._blank.pop(key, None)
+            done = "rebuilt"
+        self.heals.append(done)
+        log.info(
+            "flow bar picture missing (%s, exposed=%s, paints=%d): %s",
+            screen.name() if hasattr(screen, "name") else "?",
+            bar.windowHandle().isExposed() if bar.windowHandle() else None, bar.paints, done,
+        )
+        return f"blank ({done})"
+
+    def _rebuild(self, screen, old: FlowBar) -> None:  # noqa: ANN001
+        new = self._new_bar(screen)
+        self._bars = [(s, new if b is old else b) for s, b in self._bars]
+        new.reposition()
+        new.set_state(self._state, self._text)
+        new.show()
+        old.hide()
+        old.deleteLater()
 
     def set_idle_visible(self, visible: bool) -> None:
         self.idle_visible = visible

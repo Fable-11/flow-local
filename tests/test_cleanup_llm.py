@@ -205,3 +205,173 @@ def test_ordinary_tidying_is_still_accepted():
     assert validate_llm_output(source, out) is None
     assert validate_llm_output("she give me three books and I read them",
                                "She gave me three books, and I read them.") is None
+
+
+def test_a_rewrite_that_moves_the_clauses_around_is_rejected():
+    source = (
+        "please put the blue folders on the top shelf and send only the red reports "
+        "to the finance team before lunch"
+    )
+    tidy = (
+        "Please put the blue folders on the top shelf, and send only the red reports "
+        "to the finance team before lunch."
+    )
+    assert validate_llm_output(source, tidy) is None
+    moved = (
+        "Before lunch, send the finance team the blue folders, and put only the red reports "
+        "on the top shelf, please."
+    )
+    assert validate_llm_output(source, moved) == "moved the words around"
+
+
+def test_word_order_is_not_judged_on_short_text_or_after_a_correction():
+    assert validate_llm_output("tomorrow we meet at noon", "We meet at noon tomorrow.") is None
+    fixed = "send the long report to the whole sales team on monday no wait send it on tuesday"
+    out = "Send the long report to the whole sales team on Tuesday."
+    assert validate_llm_output(fixed, out) is None
+
+
+def test_a_list_that_was_not_dictated_is_rejected():
+    source = "we need to check the logs then restart the server and then tell the team about it"
+    out = "We need to:\n1. Check the logs\n2. Restart the server\n3. Tell the team about it"
+    assert validate_llm_output(source, out) == "made a list that was not dictated"
+
+
+def test_a_dictated_list_may_be_formatted():
+    source = "shopping list first eggs second bread and third some cheese"
+    out = "Shopping list:\n1. Eggs\n2. Bread\n3. Some cheese"
+    assert validate_llm_output(source, out) is None
+
+
+
+def test_a_cleanup_that_swaps_who_is_speaking_is_rejected():
+    reason = "swapped who is speaking or spoken to"
+    cases = [
+        (
+            "please use any tool I have to write the weekly summary",
+            "Please use any tool you have to write the weekly summary.",
+        ),
+        (
+            "ask him to send the files before the meeting starts",
+            "Ask me to send the files before the meeting starts.",
+        ),
+    ]
+    for source, out in cases:
+        assert validate_llm_output(source, out) == reason, source
+
+
+def test_grammar_fixes_that_touch_pronouns_are_kept():
+    ok = [
+        (
+            "can explain the third chart in a few words",
+            "Can you explain the third chart in a few words?",
+        ),
+        (
+            "the two charts look messy can you merge it into one table",
+            "The two charts look messy. Can you merge them into one table?",
+        ),
+        (
+            "I I want to finish the report before lunch today",
+            "I want to finish the report before lunch today.",
+        ),
+    ]
+    for source, out in ok:
+        assert validate_llm_output(source, out) is None, source
+
+
+# -- a dropped "not" or "never" turns the meaning around --------------------------------------
+NEGATION_DROPPED = "dropped a not or never"
+
+
+@pytest.mark.parametrize(
+    ("source", "out"),
+    [
+        ("i do not want you to change the second file", "I do want you to change the second file."),
+        ("you should never push the main branch without asking me",
+         "You should push the main branch without asking me."),
+        ("it is not working when i click the button", "It is working when I click the button."),
+        ("i don't think we need this function anymore", "I think we need this function anymore."),
+        ("how does the layout look not write me a long summary", "How does the layout look?"),
+        ("انا ما ابغى اغير الملف الثاني", "انا ابغى اغير الملف الثاني"),
+        ("هذا الحل لا يعمل على الويندوز", "هذا الحل يعمل على الويندوز"),
+    ],
+)
+def test_a_cleanup_that_drops_a_negation_is_rejected(source, out):
+    assert validate_llm_output(source, out) == NEGATION_DROPPED
+
+
+@pytest.mark.parametrize(
+    ("source", "out"),
+    [
+        ("i do not want you to change the second file",
+         "I don't want you to change the second file."),
+        ("we can not use the old version", "We cannot use the old version."),
+        ("i don't want the red one", "I do not want the red one."),
+        ("the blue button is not not a problem", "The blue button is not a problem."),  # a stutter
+        ("is the file missing or is it in another folder or not",
+         "Is the file missing, or is it in another folder?"),
+        ("i don't i mean i do want the green one", "I do want the green one."),  # a correction
+        ("i like swimming with my brother not swimming i mean running",
+         "I like running with my brother."),
+        ("it never works on monday", "It never works on Monday."),
+        # an opening "no" keeps counting when the cleanup adds a comma after it
+        ("no I don't think we should go there today",
+         "No, I don't think we should go there today."),
+        ("no we can't do that", "No, we can't do that."),
+        ("okay. no we should wait", "Okay. No. We should wait."),
+        # spoken self-corrections without "I mean"
+        ("we use office 2019, no, office 2021 on every lab machine",
+         "We use Office 2021 on every lab machine."),
+        ("open the slide fifteen, not fifteen, sixteen and read it",
+         "Open slide sixteen and read it."),
+        ("show me the nested loop, well not nested, a single loop example",
+         "Show me a single loop example."),
+    ],
+)
+def test_negations_that_are_kept_or_rightly_removed_pass(source, out):
+    assert validate_llm_output(source, out) is None
+
+
+def test_not_before_a_small_word_is_still_a_negation():
+    source = "give me a quiz with a short answer and not a long essay this time"
+    assert validate_llm_output(source, "Give me a quiz with a short answer this time.") == (
+        NEGATION_DROPPED
+    )
+
+
+# -- the speech model has first claim on video memory -----------------------------------------
+def test_release_frees_the_ai_model_from_video_memory(server):
+    c = OllamaClient(host=server.url)
+    assert c.release() is True
+    assert server.last_path == "/api/generate"
+    assert server.last_payload == {"model": "qwen2.5:7b-instruct", "keep_alive": 0}
+    assert server.loaded == []
+
+
+def test_release_does_nothing_when_the_model_is_not_loaded(server):
+    server.loaded = []
+    c = OllamaClient(host=server.url)
+    assert c.release() is False
+    assert server.last_payload is None
+
+
+def test_release_never_fails_when_ollama_is_down():
+    assert OllamaClient(host="http://127.0.0.1:1").release() is False
+
+
+
+def test_a_paused_model_is_not_woken_again(server, monkeypatch):
+    """After stepping out for a full video card, the model stays out for a while instead of being
+    reloaded after every dictation (load, release, load...)."""
+    import flow.cleanup.llm as llm_mod
+
+    clock = [1000.0]
+    monkeypatch.setattr(llm_mod.time, "monotonic", lambda: clock[0])
+    c = OllamaClient(host=server.url)
+    c.pause(600)
+    assert c.paused
+    server.last_payload = None
+    c.warm_in_background()
+    assert server.last_payload is None  # no load request while paused
+    clock[0] += 601
+    assert not c.paused

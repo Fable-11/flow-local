@@ -10,6 +10,12 @@ from flow.ipc import notify_running_instance, start_ipc_server  # noqa: E402
 from flow.ui import autostart  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _own_appdata(monkeypatch, tmp_path):
+    """Icons go to a temporary folder: tests must not overwrite the icon the real shortcuts use."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
+
+
 def test_launch_parts_background_flag():
     exe, with_flag = autostart.launch_parts(background=True)
     _, without = autostart.launch_parts(background=False)
@@ -119,15 +125,35 @@ def test_refresh_shell_icons_runs_without_error():
     assert refresh_shell_icons() is True
 
 
-def test_icon_files_are_versioned_so_explorer_does_not_show_a_stale_cache(monkeypatch, tmp_path):
-    pytest.importorskip("PySide6")
-    from flow.ui.shortcuts import ICON_VERSION, ensure_icon
+def test_icon_file_name_follows_the_drawing_so_explorer_never_shows_a_stale_cache(tmp_path):
+    """Explorer caches icons by file path, so a new drawing must get a new file name."""
+    import os
 
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    folder = tmp_path / "FlowLocal"
-    folder.mkdir()
-    (folder / "flow.ico").write_bytes(b"old, never displayed by Explorer")
-    app, stop = ensure_icon("app"), ensure_icon("stop")
-    assert app.endswith(f"flow-v{ICON_VERSION}.ico")
-    assert stop.endswith(f"flow-stop-v{ICON_VERSION}.ico")
-    assert not (folder / "flow.ico").exists()  # the old, cached path is gone
+    from flow.ui import shortcuts
+
+    folder = tmp_path / "appdata" / "FlowLocal"
+    folder.mkdir(parents=True)
+    for old in ("flow.ico", "flow-v2.ico", "flow-stop-v2.ico"):
+        (folder / old).write_bytes(b"an older drawing")
+    app, stop = shortcuts.ensure_icon("app"), shortcuts.ensure_icon("stop")
+    assert os.path.basename(app) == f"flow-app-{shortcuts.icon_tag('app')}.ico"
+    assert os.path.basename(stop) == f"flow-stop-{shortcuts.icon_tag('stop')}.ico"
+    assert sorted(p.name for p in folder.glob("*.ico")) == sorted(
+        os.path.basename(x) for x in (app, stop)
+    )  # the old paths are gone, and the app icon did not delete the stop icon
+    assert shortcuts.icon_tag("app") != shortcuts.icon_tag("stop")
+    assert shortcuts.ensure_icon("app") == app  # same drawing, same file
+
+
+def test_existing_shortcuts_are_pointed_at_the_new_icon(tmp_path):
+    from flow.ui.shortcuts import OPEN_NAME, STOP_NAME, create_shortcut, ensure_icon, update_icons
+
+    desk, menu = tmp_path / "desktop", tmp_path / "startmenu"
+    old = str(tmp_path / "flow-v2.ico")
+    create_shortcut(desk / OPEN_NAME, r"C:\Windows\notepad.exe", icon=old)
+    create_shortcut(desk / STOP_NAME, r"C:\Windows\notepad.exe", icon=old)
+    changed = update_icons(desk, menu)
+    assert sorted(p.name for p in changed) == sorted([OPEN_NAME, STOP_NAME])
+    assert not (menu / OPEN_NAME).exists()  # a shortcut the user does not have is not created
+    assert update_icons(desk, menu) == []  # already right: nothing is rewritten
+    assert ensure_icon("app")  # the icon really exists where the shortcuts now point

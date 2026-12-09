@@ -27,6 +27,9 @@ for pkg in (
     binaries += b
     hiddenimports += h
 
+# Flow Local's own pictures (shortcut drawings on Home, microphone figures in Settings)
+datas.append((str(ROOT / "src" / "flow" / "ui" / "art"), "flow/ui/art"))
+
 if not os.environ.get("FLOW_NO_CUDA"):
     try:
         import nvidia

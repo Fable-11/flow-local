@@ -146,3 +146,110 @@ def test_precision_follows_the_graphics_memory():
     assert choose_compute_type("auto", None) == "float16"  # unknown: do not guess
     assert choose_compute_type("accurate", 8192) == "float16"  # the user's choice wins
     assert choose_compute_type("small", 24576) == "int8_float16"
+
+
+def test_an_unsure_short_result_from_near_silence_is_dropped(monkeypatch):
+    """Background noise alone can come back as "Thank you." with low confidence."""
+    eng = SttEngine(ModelChoice("small", "cpu", "int8"))
+    eng.load()
+    unsure = SimpleNamespace(text=" Thank you. ", avg_logprob=-0.6, no_speech_prob=0.0)
+    monkeypatch.setattr(
+        FakeModel, "transcribe", lambda self, audio, **kw: (iter([unsure]), SimpleNamespace())
+    )
+    audio = np.zeros(16000, np.float32)
+    assert eng.transcribe(audio, noisy=True)[0] == ""
+    assert eng.transcribe(audio)[0] == "Thank you."  # a clear recording is trusted
+
+
+def test_near_silence_keeps_a_confident_or_longer_result(monkeypatch):
+    eng = SttEngine(ModelChoice("small", "cpu", "int8"))
+    eng.load()
+    audio = np.zeros(16000, np.float32)
+    sure = SimpleNamespace(text=" Thank you. ", avg_logprob=-0.15, no_speech_prob=0.0)
+    monkeypatch.setattr(
+        FakeModel, "transcribe", lambda self, audio, **kw: (iter([sure]), SimpleNamespace())
+    )
+    assert eng.transcribe(audio, noisy=True)[0] == "Thank you."
+    longer = SimpleNamespace(
+        text=" please call the office tomorrow morning ", avg_logprob=-0.6, no_speech_prob=0.0
+    )
+    monkeypatch.setattr(
+        FakeModel, "transcribe", lambda self, audio, **kw: (iter([longer]), SimpleNamespace())
+    )
+    assert eng.transcribe(audio, noisy=True)[0] == "please call the office tomorrow morning"
+
+
+# -- the dictionary list read back: Whisper can continue the prompt instead of hearing speech ----
+PROMPT = "Ahmed, Python, Claude Code, PDF, Notion"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Python, PDF, PDF, PDF,",  # a looped entry
+        "Notion,",  # a short piece left on the list's comma
+        "Ahmed, Python, Claude Code",  # three entries in the list's own order
+    ],
+)
+def test_a_recited_dictionary_list_is_spotted(text):
+    assert engine_mod.prompt_echo(text, PROMPT)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ahmed",  # one word the user said
+        "Claude Code",
+        "Python and PDF",
+        "Python, PDF",  # two entries are a short list people really say
+        "no, no, no, no",  # a stutter, not dictionary words
+        "it is very, very, very likely",
+        "send the PDF to Ahmed, Ahmed knows Python",
+        "",
+    ],
+)
+def test_real_speech_is_not_taken_for_the_list(text):
+    assert not engine_mod.prompt_echo(text, PROMPT)
+
+
+def test_an_echo_is_decoded_again_without_the_list(monkeypatch):
+    eng = SttEngine(ModelChoice("small", "cpu", "int8"))
+    eng.load()
+    seen = []
+
+    def fake(self, audio, **kw):
+        seen.append(kw.get("initial_prompt"))
+        text = " Python, PDF, PDF, PDF, " if kw.get("initial_prompt") else " open the file "
+        return iter([SimpleNamespace(text=text, avg_logprob=-0.3)]), SimpleNamespace()
+
+    monkeypatch.setattr(FakeModel, "transcribe", fake)
+    audio = np.zeros(16000, np.float32)
+    assert eng.transcribe(audio, initial_prompt=PROMPT)[0] == "open the file"
+    assert seen == [PROMPT, None]
+
+
+def test_an_echo_with_nothing_behind_it_gives_nothing(monkeypatch):
+    eng = SttEngine(ModelChoice("small", "cpu", "int8"))
+    eng.load()
+    def fake(self, audio, **kw):
+        text = " Python, PDF, PDF, PDF, " if kw.get("initial_prompt") else ""
+        return iter([SimpleNamespace(text=text)]), SimpleNamespace()
+
+    monkeypatch.setattr(FakeModel, "transcribe", fake)
+    assert eng.transcribe(np.zeros(16000, np.float32), initial_prompt=PROMPT)[0] == ""
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="NVIDIA driver library")
+def test_free_video_memory_is_read_from_the_driver_quickly():
+    import time
+
+    from flow.stt.engine import gpu_free_mb, gpu_memory_mb
+
+    total = gpu_memory_mb()
+    if not total:
+        pytest.skip("no NVIDIA card")
+    t = time.perf_counter()
+    free = gpu_free_mb()
+    took = time.perf_counter() - t
+    assert free is not None and 0 <= free <= total
+    assert took < 0.05  # read from the driver, no helper program started on every shortcut
