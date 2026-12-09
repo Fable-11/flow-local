@@ -175,9 +175,10 @@ class FlowBar(QWidget):
         x = self.x() + self.W // 2 - sg.x()
         y = self.y() + self.H - 8 - int(self._h / 2) - 1 - sg.y()
         img = screen.grabWindow(0, x - 60, y, 61, 1).toImage()
-        if img.width() < 61:
+        if img.width() < 2:
             return None
-        a, b = QColor(img.pixel(60, 0)), QColor(img.pixel(0, 0))
+        # the grab is in device pixels: at 200% scaling it is 122 wide, so read its two ends
+        a, b = QColor(img.pixel(img.width() - 1, 0)), QColor(img.pixel(0, 0))
         diff = abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue())
         return diff >= PILL_CONTRAST
 
@@ -442,7 +443,9 @@ def fullscreen_app() -> bool:
             return False
     except (OSError, AttributeError):
         return False
-    return state.value in (2, 3, 4)  # busy (full screen), Direct3D full screen, presenting
+    # locked or screensaver, busy (full screen), Direct3D full screen, presenting, a full-screen
+    # Store app
+    return state.value in (1, 2, 3, 4, 7)
 
 
 def main_screen():  # noqa: ANN201
@@ -479,9 +482,11 @@ class FlowBarGroup(QObject):
         # out of memory): the screen itself is checked, and a blank bar is repaired step by step.
         self.looks_drawn = FlowBar.pill_on_screen
         self.fullscreen_app = fullscreen_app
+        # per screen: blank looks in a row, when its bar was last rebuilt, and how long to wait
+        # before the next rebuild. One screen reading fine must not reset another's back-off.
         self._blank: dict[int, int] = {}
-        self._rebuilt_at = -1e9
-        self._rebuild_wait = REBUILD_EVERY_S
+        self._rebuilt_at: dict[int, float] = {}
+        self._rebuild_wait: dict[int, float] = {}
         self._now = time.monotonic
         self.heals: list[str] = []  # what was done, for the log and the tests
         self._watch = QTimer(self)
@@ -523,8 +528,10 @@ class FlowBarGroup(QObject):
     def keep_shown(self) -> list[FlowBar]:
         """Put back any bar that should be showing but was hidden, moved or pushed under other
         windows, and redraw it. Leaves the state alone. Returns the bars it had to repair."""
-        if self._state != "idle" and self.mode == "active":
-            target = self._active  # mid-dictation: never jump to the screen with the pointer
+        if self.mode == "active" and self._active is not None:
+            # keep the screen the last state change picked; following the pointer here would
+            # show a bar on every monitor it passes over, and never hide the old ones
+            target = self._active
         else:
             target = self._target_screen()
         repaired = []
@@ -560,14 +567,15 @@ class FlowBarGroup(QObject):
         show, then rebuild the window. Returns what was done, or an empty string."""
         if self.fullscreen_app():
             return ""
+        key = id(screen)
         drawn = self.looks_drawn(bar)
         if drawn is None or drawn:
-            self._blank.pop(id(screen), None)
+            self._blank.pop(key, None)
             if drawn:  # the picture is there: a later failure starts from scratch
-                self._rebuild_wait = REBUILD_EVERY_S
-                self._rebuilt_at = -1e9
+                self._rebuild_wait.pop(key, None)
+                self._rebuilt_at.pop(key, None)
             return ""
-        blank = self._blank[id(screen)] = self._blank.get(id(screen), 0) + 1
+        blank = self._blank[key] = self._blank.get(key, 0) + 1
         if blank < 2:
             return ""
         if blank == 2:
@@ -578,13 +586,15 @@ class FlowBarGroup(QObject):
             bar.show()
             done = "hide and show"
         else:
-            if self._now() - self._rebuilt_at < self._rebuild_wait:
+            last = self._rebuilt_at.get(key)
+            wait = self._rebuild_wait.get(key, REBUILD_EVERY_S)
+            if last is not None and self._now() - last < wait:
                 return ""
-            if self._rebuilt_at > -1e9:  # the last rebuild did not help: look less often
-                self._rebuild_wait = min(self._rebuild_wait * 2, REBUILD_MAX_WAIT_S)
-            self._rebuilt_at = self._now()
+            if last is not None:  # the last rebuild did not help: look less often
+                self._rebuild_wait[key] = min(wait * 2, REBUILD_MAX_WAIT_S)
+            self._rebuilt_at[key] = self._now()
             self._rebuild(screen, bar)
-            self._blank.pop(id(screen), None)
+            self._blank.pop(key, None)
             done = "rebuilt"
         self.heals.append(done)
         log.info(
