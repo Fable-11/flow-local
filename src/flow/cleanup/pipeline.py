@@ -143,6 +143,9 @@ _REPEATED = re.compile(r"\b(\w+(?:'\w+)?)(?:\W+\1\b)+", re.IGNORECASE)  # "not n
 
 # A lone "no" or "not" between commas is the speaker stopping themself ("Windows 10, no, 11").
 _LONE = re.compile(r"(?:^|(?<=[,.;:?!]))\s*(?:no|not)\s*(?=[,.;:?!])", re.IGNORECASE)
+# A "no" that opens a sentence is an answer, with or without the comma the cleanup may add:
+# "no I don't think so" and "No, I don't think so." must count the same.
+_OPENING_NO = re.compile(r"(^|[.!?]\s*)(no)\s*[,!.]?(?=\s+\w)", re.IGNORECASE)
 _NOT_WORD = re.compile(r"\bnot\s+(\w+)", re.IGNORECASE)
 CORRECTION_REACH = 6  # "not X" right after saying X is a correction ("slide 15, not 15")
 _SMALL_WORDS = frozenset(
@@ -152,7 +155,8 @@ _SMALL_WORDS = frozenset(
 
 def _negations(text: str) -> int:
     text = text.replace("\u2019", "'")
-    text = _LONE.sub(" ", _REPEATED.sub(r"\1", _OR_NOT.sub(" ", text)))
+    text = _REPEATED.sub(r"\1", _OR_NOT.sub(" ", text))
+    text = _LONE.sub(" ", _OPENING_NO.sub(r"\1\2 ", text))
     count = len(_NEGATION.findall(text))
     for m in _NOT_WORD.finditer(text):
         before = re.findall(r"\w+", text[: m.start()].lower())[-CORRECTION_REACH:]

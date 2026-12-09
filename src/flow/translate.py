@@ -39,9 +39,12 @@ EXAMPLES: dict[str, list[tuple[str, str]]] = {
 
 _ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 _LETTER = re.compile(r"[^\W\d_]")
+# Commentary before the translation ("Sure! Here is the translation: ..."). The opening words
+# alone prove nothing, since "Sure, I will come tomorrow" is a real translation of "أكيد، بجيك
+# بكرة", so they only count when a colon or a line break follows them before the text starts.
 _PREAMBLE = re.compile(
-    r"^\s*(?:sure|certainly|of course|here(?:'s| is| are)|translation\s*:"
-    r"|بالتأكيد|إليك|اليك|الترجمة)",
+    r"^\s*(?:(?:sure|certainly|of course|here(?:'s| is| are)|بالتأكيد|إليك|اليك)\b[^:\n]{0,60}[:\n]"
+    r"|(?:translation|الترجمة)\s*:)",
     re.IGNORECASE,
 )
 

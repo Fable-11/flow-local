@@ -68,6 +68,27 @@ def test_a_bad_translation_is_refused(reply):
         translate(AR, "en", FakeLlm(reply))
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Sure, I will come to you tomorrow morning and we can talk then.",
+        "Of course we can finish the report before the meeting on Thursday.",
+        "Here is the report you asked me to send before the end of the day.",
+        "Surely this function reads the file and prints the first ten lines.",
+    ],
+)
+def test_a_translation_that_starts_like_commentary_is_kept(reply):
+    assert translate(AR, "en", FakeLlm(reply)).text == reply
+
+
+@pytest.mark.parametrize(
+    "reply", ["Sure!\n" + EN, "Here is the translation:\n" + EN, "Translation: " + EN]
+)
+def test_commentary_before_the_translation_is_refused(reply):
+    with pytest.raises(TranslateError, match="commentary"):
+        translate(AR, "en", FakeLlm(reply))
+
+
 def test_no_ai_model_is_a_clear_error():
     with pytest.raises(TranslateError, match="Ollama"):
         translate(AR, "en", FakeLlm(up=False))
