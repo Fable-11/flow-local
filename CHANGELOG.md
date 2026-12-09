@@ -3,6 +3,19 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
+## 0.15.0 (not released yet)
+
+- Any language pair: Settings > Language now has a main language (any of the about 100 the speech
+  model knows) and an optional second one, instead of fixed English and Arabic. Each part of a
+  dictation is still written in the language it was spoken in, chosen between your two. With one
+  language, the language check is skipped. English and Arabic stay the default, so nothing changes
+  for existing setups.
+- The language label of each dictation comes from its alphabet (Latin, Cyrillic, Hebrew, Devanagari
+  and more), and Insights and the Home list name and colour your two languages.
+- The AI cleanup is told your languages when they are not English and Arabic, so it does not
+  translate between them.
+- `flow transcribe --languages fr,de` picks the languages on the command line.
+
 ## 0.14.3 (not released yet)
 
 - Safer pasting: only a real copied text proves an app is quick. A clipboard tool that touches the

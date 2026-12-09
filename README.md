@@ -1,8 +1,8 @@
 # Flow Local
 
-Free, fully offline voice dictation for Windows. Hold a shortcut, speak in English, Arabic or a mix of both, and clean, formatted text appears at your cursor in most apps: browsers, chat boxes, Word, editors.
+Free, fully offline voice dictation for Windows. Hold a shortcut, speak in English, Arabic or a mix of both (or any other pair of languages you choose), and clean, formatted text appears at your cursor in most apps: browsers, chat boxes, Word, editors.
 
-**Languages:** English and Arabic (and mixes of the two) are supported today. Other languages are not: their speech would be written as one of those two. A configurable language pair is on the roadmap below.
+**Languages:** English and Arabic (and mixes of the two) are the default and the best tested. In **Settings > Language** you can pick any main language the speech model knows (about 100) and an optional second one, for example French and German, or Russian alone. Speech in a language outside your pair is written as one of your languages. The extras below that name Arabic (Arabic punctuation, Arabic phrases) only apply to Arabic, and other pairs have had less real-world testing.
 
 It follows the workflow of cloud dictation tools, but everything runs on your computer:
 
@@ -155,7 +155,7 @@ The Flow Bar at the bottom of the screen shows what is happening: a waveform whi
 
 **Dictating in the middle of text.** In browsers, Word, Outlook, Slack, Discord, Teams, WhatsApp and a few other apps the capital letter, the spaces and the final full stop are fitted to the text around the cursor. Nothing happens when text is selected, and it can be switched off in Settings > Cleanup.
 
-**Mixed English and Arabic.** The language is taken from the audio, part by part (the recording is cut at pauses), so an English sentence followed by an Arabic one is written in each language's own script, and your language setting cannot make the model invent text in the wrong language. It only decides close calls. Well-known phrases like Assalamu alaikum, inshallah and alhamdulillah are written in Arabic even inside an English sentence (switch off in Settings > Cleanup). Changing language in the middle of one unbroken phrase is still left to the speech model.
+**Mixed languages.** This works for English and Arabic and for any pair you choose in Settings > Language. If you pick only one language, there is nothing to decide and everything is written in it. The language is taken from the audio, part by part (the recording is cut at pauses), so an English sentence followed by an Arabic one is written in each language's own script, and your language setting cannot make the model invent text in the wrong language. It only decides close calls. Well-known phrases like Assalamu alaikum, inshallah and alhamdulillah are written in Arabic even inside an English sentence (switch off in Settings > Cleanup). Changing language in the middle of one unbroken phrase is still left to the speech model.
 
 **Product names.** Well-known names are fixed from context, for example "cloud" becomes "Claude" when you say "ask cloud", "cloud code" or mention Anthropic, while "cloud storage" stays as it is. Also ChatGPT, OpenAI, GitHub and VS Code.
 
@@ -258,7 +258,7 @@ CLI helpers: `flow transcribe`, `flow bench`, `flow doctor`, `flow clean "text"`
 
 ## Roadmap
 
-- **Any language pair**: choose a main language and an optional second one (today English plus Arabic is fixed). This touches the language decision, so it needs recordings in other languages to test against.
+- **Any language pair, tested**: pairs other than English and Arabic work (0.15.0) but have only been tested with simulated audio. Real recordings in other languages are needed to tune the language decision for them.
 - **AI model by graphics memory** for large cards (a bigger model when there is room).
 - A prebuilt CPU-only download once the licence notices for a packaged build are complete.
 
