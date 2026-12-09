@@ -32,7 +32,7 @@
   {"id": "ar-correct-weekday", "lang": "ar", "input": "نلتقي يوم الأحد لا قصدي الاثنين", "expected": "نلتقي يوم الاثنين."},
   {"id": "ar-punctuation", "lang": "ar", "input": "كيف حالك, اتمنى انك بخير?", "expected": "كيف حالك، اتمنى انك بخير؟"},
   {"id": "ar-new-line", "lang": "ar", "input": "مرحبا سطر جديد كيف الحال", "expected": "مرحبا\nكيف الحال."},
-  {"id": "ar-list", "lang": "ar", "input": "المهام أولا شراء الحليب ثانيا الاتصال بأمي", "expected": "المهام\n1. شراء الحليب\n2. الاتصال بأمي"},
+  {"id": "ar-list", "lang": "ar", "input": "المهام أولا شراء الحليب ثانيا الاتصال بأمي ثالثا تنظيف البيت", "expected": "المهام\n1. شراء الحليب\n2. الاتصال بأمي\n3. تنظيف البيت"},
   {"id": "ar-question-words", "lang": "ar", "input": "وين انت علامة استفهام", "expected": "وين انت؟"},
   {"id": "mixed-name", "lang": "mixed", "input": "I need to talk to أحمد about the project", "expected": "I need to talk to أحمد about the project."},
   {"id": "mixed-filler", "lang": "mixed", "input": "um انا رايح الـ meeting uh بكرة", "expected": "انا رايح الـ meeting بكرة."},

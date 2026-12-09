@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -334,6 +343,55 @@ class KeyCaps(QWidget):
         self._lay.addStretch(1)
 
 
+class StoryRow(QFrame):
+    """A shortcut's name and keys. Clicking it (or Enter / Space on it) selects it."""
+
+    clicked = Signal()
+    hovered = Signal()  # the pointer came to rest on it
+    left = Signal()
+
+    def __init__(self, label: str, caps: QWidget, clickable: bool = True) -> None:
+        super().__init__()
+        self.setObjectName("StoryRow")
+        self.setProperty("clickable", clickable)
+        self.setProperty("selected", False)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(12)
+        lay.addWidget(QLabel(label), 1)
+        lay.addWidget(caps)
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def set_selected(self, selected: bool) -> None:
+        if self.property("selected") != selected:
+            self.setProperty("selected", selected)
+            repolish(self)
+
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self.property("clickable") and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def enterEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self.property("clickable"):
+            self.hovered.emit()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: ANN001, N802
+        self.left.emit()
+        super().leaveEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self.property("clickable") and event.key() in (
+            Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space
+        ):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)
+
+
 # -- status dot and empty state --------------------------------------------------------------------
 class StatusDot(QWidget):
     """A small filled circle whose colour reflects a state (ok, busy, error, idle)."""
@@ -389,7 +447,13 @@ class EmptyState(QWidget):
         body = muted(text)
         body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.setMaximumWidth(420)
-        lay.addWidget(body, 0, Qt.AlignmentFlag.AlignHCenter)
+        # centred by stretches, not an alignment flag: an aligned word-wrapped label is squeezed
+        # to its narrowest width and its lines are cut off at the top and bottom
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(body, 100)
+        row.addStretch(1)
+        lay.addLayout(row)
         if action is not None:
             lay.addSpacing(8)
             lay.addWidget(action, 0, Qt.AlignmentFlag.AlignHCenter)

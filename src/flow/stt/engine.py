@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import functools
 import gc
 import logging
 import os
@@ -9,6 +11,7 @@ import re
 import site
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,14 +110,56 @@ def gpu_memory_mb() -> int | None:
     return _gpu_mb or None
 
 
+class _NvmlMemory(ctypes.Structure):
+    _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong),
+                ("used", ctypes.c_ulonglong)]
+
+
+@functools.cache
+def _nvml():  # noqa: ANN202
+    """The NVIDIA driver library, opened once (None without an NVIDIA driver)."""
+    try:
+        return ctypes.WinDLL("nvml.dll") if sys.platform == "win32" else ctypes.CDLL(
+            "libnvidia-ml.so.1"
+        )
+    except OSError:
+        return None
+
+
+def _nvml_free_mb() -> int | None:
+    """Free video memory straight from the NVIDIA driver library (about a millisecond)."""
+    nvml = _nvml()
+    if nvml is None:
+        return None
+    try:
+        if nvml.nvmlInit_v2() != 0:
+            return None
+        handle = ctypes.c_void_p()
+        mem = _NvmlMemory()
+        try:
+            if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) != 0:
+                return None
+            if nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)) != 0:
+                return None
+        finally:
+            nvml.nvmlShutdown()
+        return int(mem.free // (1024 * 1024))
+    except (OSError, AttributeError):
+        return None
+
+
 def gpu_free_mb() -> int | None:
     """Video memory not in use right now in MiB, or None when it cannot be read."""
+    free = _nvml_free_mb()
+    if free is not None:
+        return free
     try:
         import subprocess
 
         out = subprocess.run(
             ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=5, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).stdout
         return int(out.strip().splitlines()[0])
     except Exception:  # noqa: BLE001
@@ -179,6 +224,11 @@ LANG_SURE = 0.85  # language-ID share (of the two languages together) needed to 
 LANG_UNSURE = 0.15  # between LANG_UNSURE and 1 - LANG_UNSURE the audio is too unclear to trust
 BETTER_BY = 0.1  # the second language must beat the first by this much average log-probability
 INVENTED_BELOW = -0.3  # a stock phrase is only dropped when the model was also unsure of it
+# A recording barely above the room's noise (see enhance.NOISY_SNR_DB) that gives back a few
+# words the model is unsure of is noise read as speech. Measured: real words score about -0.1,
+# noise read as words -0.6 to -1.1.
+DOUBT_WORDS = 3
+DOUBT_BELOW = -0.4
 # What the model makes up when it is forced into the wrong language (or hears silence).
 _INVENTED = {
     "اشتركوا في القناة", "اشترك في القناة", "اشتركوا بالقناة", "ترجمة نانسي قنقر",
@@ -242,6 +292,36 @@ def choose_language(
     return lean, LANG_UNSURE < share_main < 1 - LANG_UNSURE
 
 
+ECHO_SHARE = 0.9  # nearly every word is a dictionary entry
+ECHO_RUN = 3  # this many entries in the list's own order are a reading of the list
+ECHO_LOOP = 3  # one entry this many times is Whisper looping, not a person repeating it
+ECHO_SHORT = 30  # a piece this short left hanging on a comma is the list's own tail
+
+
+def prompt_echo(text: str, prompt: str | None) -> bool:
+    """Whether Whisper read the dictionary prompt back instead of hearing speech.
+
+    The prompt is the list joined with ", " and Whisper continues it in that shape: a looped
+    entry, a short piece left on the comma, or 3+ entries in the list's order. Using dictionary
+    words is not enough: people say them ("Python, PDF"), so the shape must match as well.
+    """
+    if not text or not prompt:
+        return False
+    words = _normal(text).split()
+    terms = [t for t in map(_normal, prompt.split(",")) if t]
+    vocab = {w for t in terms for w in t.split()}
+    unique = set(words)
+    if not words or sum(w in vocab for w in unique) / len(unique) < ECHO_SHARE:
+        return False
+    if max(Counter(words).values()) >= ECHO_LOOP:
+        return True
+    if text.rstrip().endswith(",") and len(" ".join(words)) <= ECHO_SHORT:
+        return True
+    parts = [p for p in map(_normal, text.split(",")) if p]
+    n = len(parts)
+    return n >= ECHO_RUN and any(parts == terms[s : s + n] for s in range(len(terms) - n + 1))
+
+
 def build_initial_prompt(words: list[str], limit_chars: int = 400) -> str | None:
     """Join dictionary words (priority first) into a Whisper initial_prompt."""
     out: list[str] = []
@@ -259,6 +339,7 @@ class SttEngine:
         self.choice = choice or choose_model()
         self.model_dir = model_dir
         self._model = None
+        self._noisy = False
 
     @property
     def loaded(self) -> bool:
@@ -322,9 +403,13 @@ class SttEngine:
         language: str | None = None,
         initial_prompt: str | None = None,
         quiet: bool = False,
+        noisy: bool = False,
         languages: tuple[str, ...] = ALLOWED_LANGUAGES,
     ) -> tuple[str, str, float]:
         """Return (text, main_language, language_share).
+
+        ``noisy``: the recording is barely above the room's noise, so a short result the model is
+        unsure of is taken for noise and dropped.
 
         Both of ``languages`` are understood whatever ``language`` says. The recording is cut at
         pauses and the language of each part is taken from the audio, because a language fixed in
@@ -333,6 +418,7 @@ class SttEngine:
         """
         if self._model is None:
             raise RuntimeError("speech model is not loaded")
+        self._noisy = noisy
         pair = tuple(languages[:2]) or ALLOWED_LANGUAGES
         if len(pair) == 1:
             done = self._decode(audio, pair[0], initial_prompt, quiet, 1.0)
@@ -410,7 +496,13 @@ class SttEngine:
         )
         segs = list(segments)
         text = " ".join(s.text.strip() for s in segs).strip()
-        return Decoded(text, segment_quality(segs), lang, share if lang == pair[0] else 1 - share)
+        if prompt_echo(text, prompt):
+            log.info("speech model read the dictionary list back; decoding again without it")
+            return self._decode(chunk, lang, None, quiet, share, pair)
+        quality = segment_quality(segs)
+        if self._noisy and len(text.split()) <= DOUBT_WORDS and quality < DOUBT_BELOW:
+            text = ""  # room noise read as "Thank you." or "You": nothing was said
+        return Decoded(text, quality, lang, share if lang == pair[0] else 1 - share)
 
     def _decode_chunk(
         self,

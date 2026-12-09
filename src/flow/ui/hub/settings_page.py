@@ -7,13 +7,15 @@ from __future__ import annotations
 import logging
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QScrollArea,
     QSlider,
     QSpinBox,
@@ -35,6 +37,7 @@ from flow.config import (
 )
 from flow.hotkeys.bindings import DEFAULT_BINDINGS, format_chord, parse_chord
 from flow.languages import WHISPER_LANGUAGES, normalize_pair
+from flow.translate import LANGUAGE_NAMES
 from flow.ui.hub.context import HubContext
 from flow.ui.hub.widgets import (
     Panel,
@@ -47,9 +50,77 @@ from flow.ui.hub.widgets import (
     section_title,
     set_role,
 )
+from flow.ui.kit import CrossFadeArt
 from flow.ui.screens import PREFIX, screen_key, screen_label
 
 log = logging.getLogger(__name__)
+
+
+POSES = {  # key: (chip label, what the drawing shows)
+    "desk": (
+        "On the desk",
+        "Lying on the desk, a headset mic faces away from you. It is made for a mouth a few "
+        "centimetres away, so from here it hears you least.",
+    ),
+    "aimed": (
+        "Turned to you",
+        "Turned toward you, the mic hears you straight on. You are still far away: keep "
+        "Automatic volume boost on.",
+    ),
+    "laptop": (
+        "Laptop mic",
+        "A laptop or webcam mic faces you and is made to hear a voice across a desk. Choose it "
+        "in Input device above.",
+    ),
+}
+
+
+class MicFigure(CrossFadeArt):
+    """The desk drawing for "Speaking from a distance": three poses that cross-fade.
+
+    Click it, or use the arrow keys, to step through them. The art follows the theme and shrinks
+    with a narrow window; it never scrolls sideways.
+    """
+
+    poseChanged = Signal(str)
+    WIDTH = 520  # logical px at most
+
+    def __init__(self) -> None:
+        super().__init__(
+            "A desk with a headset lying flat and an open laptop. Three views: the headset mic "
+            "facing away from you, the headset mic turned toward you, and the laptop's two "
+            "microphones at the top of its screen, facing you"
+        )
+        self.pose = "desk"
+        self.refresh()
+
+    def art_name(self) -> str:
+        return f"mic-{self.pose}"
+
+    def set_pose(self, pose: str) -> None:
+        if pose == self.pose or pose not in POSES:
+            return
+        self.fade_from_here()
+        self.pose = pose
+        self.poseChanged.emit(pose)
+
+    def step(self, by: int) -> None:
+        keys = list(POSES)
+        self.set_pose(keys[(keys.index(self.pose) + by) % len(keys)])
+
+    def mousePressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.step(1)
+
+    def keyPressEvent(self, event) -> None:  # noqa: ANN001, N802
+        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_Space):
+            self.step(1)
+        elif event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Up):
+            self.step(-1)
+        else:
+            super().keyPressEvent(event)
+
+
 DEFAULT_MIC = "System default"
 
 
@@ -187,13 +258,28 @@ class SettingsPage(QWidget):
             rec.clicked.connect(lambda _=False, n=name: self._start_record(n))
             self.chord_edits[name], self.record_buttons[name] = edit, rec
             panel.add_row(label, control=hbox(edit, rec))
+        self.translate_to = self._combo_width(QComboBox())
+        for key, label in LANGUAGE_NAMES.items():
+            self.translate_to.addItem(label, key)
+        self.translate_to.setCurrentIndex(
+            max(0, self.translate_to.findData(self.ctx.settings.translate_to))
+        )
+        self.translate_to.currentIndexChanged.connect(
+            lambda _i: self.ctx.update(translate_to=self.translate_to.currentData())
+        )
+        panel.add_row(
+            "Translate into",
+            "Hold the translate shortcut and speak in either language: the text is pasted in this "
+            "one. Uses the local AI model; if it is not running, your words are pasted as said.",
+            self.translate_to,
+        )
         self.double_tap = Toggle()
         self.double_tap.setChecked(self.ctx.settings.double_tap)
         self.double_tap.toggled.connect(lambda v: self.ctx.update(double_tap=v))
         panel.add_row(
             "Double-tap starts hands-free",
-            "Tap the push-to-talk shortcut twice quickly. Esc always cancels. Mouse buttons also "
-            "work: mouse_x1, mouse_x2, mouse_middle.",
+            "Tap the push-to-talk shortcut twice quickly. Esc always cancels. A shortcut can also "
+            "use a mouse button: type mouse_x1 or mouse_x2 (the side buttons) or mouse_middle.",
             self.double_tap,
         )
         self.shortcut_warning = set_role(QLabel(""), "error")
@@ -255,6 +341,7 @@ class SettingsPage(QWidget):
             lambda t: self.ctx.update(mic_device=None if t == DEFAULT_MIC else t)
         )
         panel.add_row("Input device", control=self.mic)
+        panel.add(self._build_distance())
         self.auto_gain = self._check(
             panel,
             "Automatic volume boost",
@@ -277,6 +364,50 @@ class SettingsPage(QWidget):
         self.whisper_mode = self._check(
             panel, "Whisper mode", "whisper_mode", "Boosts quiet speech so you can dictate softly."
         )
+
+    def _build_distance(self) -> QWidget:
+        """Why a mic across the desk hears little, drawn in three poses, and what helps."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lay.addWidget(set_role(QLabel("Speaking from a distance"), "strong"))
+        self.distance_note = caption(
+            "From 1 m away your voice reaches the microphone about 30 dB quieter than from 3 cm, "
+            "so where the mic points matters. In Windows sound settings, set the microphone "
+            "level to 100."
+        )
+        lay.addWidget(self.distance_note)
+        lay.addSpacing(8)
+        self.mic_figure = MicFigure()
+        lay.addWidget(self.mic_figure)
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        chips.addStretch(1)
+        self.pose_chips: dict[str, QPushButton] = {}
+        group = QButtonGroup(box)
+        group.setExclusive(True)
+        for key, (label, _note) in POSES.items():
+            chip = button(label, "chip")
+            chip.setCheckable(True)
+            chip.setChecked(key == self.mic_figure.pose)
+            chip.clicked.connect(lambda _c=False, k=key: self.mic_figure.set_pose(k))
+            group.addButton(chip)
+            chips.addWidget(chip)
+            self.pose_chips[key] = chip
+        chips.addStretch(1)
+        lay.addSpacing(8)
+        lay.addLayout(chips)
+        lay.addSpacing(8)
+        self.pose_note = caption(POSES[self.mic_figure.pose][1])
+        self.pose_note.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(self.pose_note)
+        self.mic_figure.poseChanged.connect(self._pose_changed)
+        return box
+
+    def _pose_changed(self, pose: str) -> None:
+        self.pose_chips[pose].setChecked(True)
+        self.pose_note.setText(POSES[pose][1])
 
     @staticmethod
     def _mic_names() -> list[str]:

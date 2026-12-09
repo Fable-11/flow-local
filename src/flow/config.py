@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass, field, fields
 
 from flow.cleanup.llm import DEFAULT_MODEL
@@ -9,6 +10,7 @@ from flow.hotkeys.bindings import DEFAULT_BINDINGS, find_conflicts, parse_chord
 from flow.languages import DEFAULT_PAIR, language_name, normalize_pair
 from flow.store.settings_repo import SettingsRepo
 
+log = logging.getLogger(__name__)
 
 def language_choices(pair: tuple[str, ...] = DEFAULT_PAIR) -> dict[str, str]:
     """Which language wins when the speech is unclear: automatic, or one of the pair first."""
@@ -41,7 +43,9 @@ BAR_SCREENS = {
 # name -> (label, minutes before the speech model unloads (0 = never), AI model keep-alive minutes)
 MEMORY_MODES = {
     "fast": ("Fastest (keep models loaded)", 0, 30),
-    "balanced": ("Balanced (unload after 10 idle minutes)", 10, 5),
+    # the speech model (about 1 GB) stays ready: reloading it made the first dictation after a
+    # break slow. Balanced only lets the large AI model go after 5 idle minutes.
+    "balanced": ("Balanced (speech always ready, AI model freed when idle)", 0, 5),
     "low": ("Lowest memory (unload after 2 idle minutes)", 2, 2),
 }
 PRECISIONS = {
@@ -65,6 +69,7 @@ BINDING_LABELS = {
     "push_to_talk": "Push-to-talk (hold)",
     "hands_free": "Hands-free (toggle)",
     "command": "Command Mode (hold)",
+    "translate": "Translate while dictating (hold)",
     "fix_last": "Fix last word",
 }
 SETTINGS_KEY = "settings"
@@ -94,6 +99,7 @@ class Settings:
     mic_device: str | None = None  # device name; None = system default
     bindings: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BINDINGS))
     double_tap: bool = True
+    translate_to: str = "en"  # the translate shortcut pastes in this language: en or ar
     history_enabled: bool = True
     history_days: int = 0  # 0 = keep forever
     launch_at_startup: bool = False
@@ -154,16 +160,20 @@ def settings_from_dict(data: dict) -> Settings:
         s.memory_mode = "balanced"
     if s.stt_precision not in PRECISIONS:
         s.stt_precision = "auto"
+    if s.translate_to not in ("en", "ar"):
+        s.translate_to = "en"
     # keep only known, parseable bindings; fill gaps with defaults
     clean = dict(DEFAULT_BINDINGS)
+    saved: set[str] = set()
     for name, chord in s.bindings.items():
         if name in DEFAULT_BINDINGS and isinstance(chord, str):
             try:
                 parse_chord(chord)
                 clean[name] = chord
+                saved.add(name)
             except ValueError:
                 pass
-    s.bindings = clean
+    s.bindings = _without_new_clashes(clean, saved)
     s.app_styles = {
         str(k).lower(): v
         for k, v in s.app_styles.items()
@@ -172,6 +182,27 @@ def settings_from_dict(data: dict) -> Settings:
     if s.mic_device is not None and not isinstance(s.mic_device, str):
         s.mic_device = None
     return s
+
+
+# Chords a newly added shortcut falls back to when its default is already one of the user's own.
+SPARE_CHORDS = ("ctrl+win+t", "ctrl+win+shift+t", "ctrl+win+alt+shift", "ctrl+win+alt+t")
+
+
+def _without_new_clashes(bindings: dict[str, str], saved: set[str]) -> dict[str, str]:
+    """A shortcut added in an update (so not in ``saved``) must not take a chord the user chose
+    for another shortcut: the first match wins, so one of the two would silently stop working."""
+    taken = {parse_chord(bindings[n]) for n in saved}
+    for name in bindings:
+        if name in saved or parse_chord(bindings[name]) not in taken:
+            taken.add(parse_chord(bindings[name]))
+            continue
+        spare = next((c for c in SPARE_CHORDS if parse_chord(c) not in taken), None)
+        if spare is None:
+            continue  # Settings shows the clash when the user opens the shortcut list
+        log.info("shortcut %s moved to %s: its default is already in use", name, spare)
+        bindings[name] = spare
+        taken.add(parse_chord(spare))
+    return bindings
 
 
 def load_settings(repo: SettingsRepo) -> Settings:

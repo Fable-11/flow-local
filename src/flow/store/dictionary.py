@@ -13,6 +13,12 @@ from flow.store.db import Database
 from flow.store.fuzzy import Target, make_target, replace_similar
 from flow.store.terms import COMMON_WORDS, candidate_terms
 
+HISTORY_SCAN = 3000  # recent dictations read to tell an everyday word from a name
+EVERYDAY_MIN_LOWER = 2  # lowercase sightings needed before a learned capital is set aside
+_TITLE_WORD = re.compile(r"[A-Z][a-z]+")
+_SENTENCE_START = re.compile(r"(?:^|[.!?]\s+|\n\s*)$")
+_TOKEN = re.compile(r"[\w'-]+")  # a whole word, as the learned-capital check counts it
+
 MAX_LEN = 80
 AUTO_MIN_DICTATIONS = 3  # a term must show up in this many separate dictations to be learned
 AUTO_MAX_ENTRIES = 200
@@ -126,11 +132,47 @@ class DictionaryStore:
         return [r["written"] for r in rows]
 
     # -- replacements -------------------------------------------------------------------
+    def _everyday_words(self, words: list[str]) -> set[str]:
+        """Learned capitals the speech model itself writes in lowercase at least as often.
+
+        A word Whisper capitalised a few times mid-sentence (inside a product name, say) gets
+        learned; if it writes the same word in lowercase just as often, it is an everyday word
+        and must not be capitalised everywhere. Measured on real use: everyday words were written
+        lowercase 15 to 650 times, names never. Counts come from the raw text in History; with
+        no history, nothing changes.
+        """
+        plain = [w for w in words if _TITLE_WORD.fullmatch(w)]
+        if not plain:
+            return set()
+        recent = "SELECT raw FROM history ORDER BY id DESC LIMIT ?"
+        raws = [r["raw"] or "" for r in self.db.query(recent, (HISTORY_SCAN,))]
+        # one pass over the text for all words: a regex per word took seconds on a long history
+        wanted = {w.lower(): w for w in plain}
+        lower = dict.fromkeys(plain, 0)
+        cap = dict.fromkeys(plain, 0)
+        for raw in raws:
+            for m in _TOKEN.finditer(raw):
+                token = m.group(0)
+                w = wanted.get(token.lower())
+                if w is None or token not in (w, w.lower()):
+                    continue
+                if _SENTENCE_START.search(raw, max(0, m.start() - 64), m.start()):
+                    continue  # a capital that starts a sentence says nothing
+                if token == w:
+                    cap[w] += 1
+                else:
+                    lower[w] += 1
+        return {w for w in plain if lower[w] >= EVERYDAY_MIN_LOWER and lower[w] >= cap[w]}
+
     def _build(self) -> None:
         mapping: dict[str, str] = {}
-        for e in self.list():
+        entries = self.list()
+        everyday = self._everyday_words([e.written for e in entries if e.auto])
+        for e in entries:
             if e.auto and e.written.casefold() in COMMON_WORDS:
                 continue  # a learned "And" must never capitalise every "and"
+            if e.auto and e.written in everyday:
+                continue  # nor a learned "Code" every "code"
             mapping[e.written.casefold()] = e.written  # fixes casing of the word itself
             if "-" in e.written:  # Whisper often hears "faster-whisper" as "faster whisper"
                 mapping.setdefault(e.written.replace("-", " ").casefold(), e.written)

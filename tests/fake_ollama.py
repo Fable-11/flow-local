@@ -14,6 +14,7 @@ class FakeServer:
         self.reply, self.delay, self.models = reply, delay, list(models)
         self.loaded = list(models)  # what /api/ps reports as in memory
         self.last_payload = None
+        self.last_path = None
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -37,6 +38,10 @@ class FakeServer:
             def do_POST(self):
                 n = int(self.headers["Content-Length"])
                 outer.last_payload = json.loads(self.rfile.read(n))
+                outer.last_path = self.path
+                if self.path == "/api/generate" and outer.last_payload.get("keep_alive") == 0:
+                    name = outer.last_payload.get("model")
+                    outer.loaded = [m for m in outer.loaded if m != name]
                 time.sleep(outer.delay)
                 self._send({"message": {"role": "assistant", "content": outer.reply}})
 

@@ -7,6 +7,8 @@ from flow.hotkeys.bindings import (
     HANDSFREE_TOGGLE,
     PTT_START,
     PTT_STOP,
+    TRANSLATE_START,
+    TRANSLATE_STOP,
     HotkeyMachine,
     find_conflicts,
     format_chord,
@@ -168,3 +170,19 @@ def test_auto_repeat_ignored():
     m, _ = make()
     press(m, "ctrl", "win")
     assert m.feed("win", True).actions == []
+
+
+def test_translate_upgrade_from_ptt():
+    m, clock = make()
+    press(m, "ctrl", "win")
+    r = m.feed("shift", True)
+    assert r.actions == [ABORT, TRANSLATE_START]
+    clock.advance(2)
+    assert acts(release(m, "shift")) == [TRANSLATE_STOP]
+
+
+def test_default_shortcuts_do_not_clash():
+    from flow.hotkeys.bindings import DEFAULT_BINDINGS
+
+    assert DEFAULT_BINDINGS["translate"] == "ctrl+win+shift"
+    assert find_conflicts(DEFAULT_BINDINGS) == []

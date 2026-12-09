@@ -37,6 +37,8 @@ from flow.hotkeys.bindings import (
     HANDSFREE_TOGGLE,
     PTT_START,
     PTT_STOP,
+    TRANSLATE_START,
+    TRANSLATE_STOP,
     HotkeyMachine,
 )
 from flow.hotkeys.winhook import HotkeyListener
@@ -56,8 +58,9 @@ from flow.store.history import HistoryStore, count_words
 from flow.store.settings_repo import SettingsRepo
 from flow.store.snippets import SnippetStore
 from flow.store.suggestgate import SuggestionGate
-from flow.stt.engine import ModelNotDownloaded, SttEngine, choose_model
+from flow.stt.engine import ModelNotDownloaded, SttEngine, choose_model, gpu_free_mb
 from flow.stt.models import is_model_cached
+from flow.translate import TranslateError, translate
 from flow.ui.flowbar import FlowBarGroup
 from flow.ui.hub.context import HubContext
 from flow.ui.kit import TraceRecorder
@@ -66,6 +69,9 @@ from flow.ui.tray import Tray
 
 log = logging.getLogger(__name__)
 
+LOW_VRAM_MB = 400  # below this much free video memory, speech gets the card to itself
+SPEECH_ROOM_MB = 2000  # the speech model and its working space on the video card
+MEMORY_PAUSE_S = 600  # then the AI model stays out this long (no load, release, load...)
 TAIL_S = 0.3  # keep recording briefly after release so the last word is not clipped
 WHISPER_GAIN = 3.0
 BAR_CLICK, QUIT, SETTINGS, PAUSE, RESUME, DOWNLOAD, PURGE = (
@@ -132,6 +138,7 @@ class Worker:
         self.recording = False
         self.handsfree = False
         self.command_mode = False
+        self.translate_mode = False
         self.last_command: tuple[int, str, str] | None = None  # (hwnd, original, result)
         self.paused = False
         self.notice = ""  # persistent status shown on Home (e.g. model missing)
@@ -172,8 +179,9 @@ class Worker:
         if clipboard.recover_journal():
             log.info("recovered clipboard from an interrupted paste")
         self.engine = SttEngine(choose_model(s.stt_model, s.stt_precision))
-        self._load_model(allow_download=False)
         self.llm = OllamaClient(model=s.llm_model, host=local_host(s.llm_port))
+        self._make_room_for_speech()
+        self._load_model(allow_download=False)
         self.pipeline = CleanupPipeline(self.llm)
         self.processor = TextProcessor(self.pipeline, self.dictionary, self.snippets)
         self.processor.gate = SuggestionGate(SettingsRepo(self.dictionary.db))
@@ -298,6 +306,7 @@ class Worker:
 
         def work() -> None:
             try:
+                self._make_room_for_speech()
                 self.engine.load(allow_download=False)
                 self.unloaded_for_idle = False
             except Exception:  # noqa: BLE001
@@ -308,16 +317,54 @@ class Worker:
         self._reload_thread = threading.Thread(target=work, name="flow-reload", daemon=True)
         self._reload_thread.start()
 
+    def _make_room_for_speech(self) -> None:
+        """Let the AI model step out of video memory before the speech model loads.
+
+        Ollama sizes itself around the memory that is free when it loads. If it is already in,
+        the speech model is squeezed into slow shared memory and every dictation crawls.
+        """
+        llm = getattr(self, "llm", None)
+        if llm is None:
+            return
+        try:
+            free = gpu_free_mb()
+            if free is None or free >= SPEECH_ROOM_MB:
+                return  # room enough (or no NVIDIA card): nothing to free
+            if llm.release():
+                log.info("freed the AI model so the speech model loads into video memory first")
+        except Exception:  # noqa: BLE001 - never let this stop the speech model from loading
+            log.debug("could not free the AI model", exc_info=True)
+
     def _wait_for_model(self) -> bool:
         thread = self._reload_thread
         if thread is not None:
             thread.join(90)
         return self.engine.loaded
 
-    def _prewarm_llm(self) -> None:
-        """Wake the AI model while the user speaks, if Ollama has unloaded it meanwhile."""
-        if self.pipeline.use_llm:
-            threading.Thread(target=self._warm_if_cold, daemon=True).start()
+    def _prewarm_llm(self, needs_llm: bool = False) -> None:
+        """While the user speaks: wake the AI model, or let it go when the video card is full."""
+        if self.pipeline.use_llm or needs_llm:
+            threading.Thread(target=self._balance_gpu, args=(needs_llm,), daemon=True).start()
+
+    def _balance_gpu(self, needs_llm: bool = False) -> None:
+        """Speech comes first. When the card is nearly full (a game, a big model elsewhere) the
+        speech model and the 4.7 GB AI model no longer fit together and both crawl into shared
+        memory. The AI model then steps out and this dictation is tidied by the rules.
+
+        ``needs_llm``: a translation or command cannot be done without the AI model, so it is
+        never sent away for one (it would only be loaded again a moment later).
+        """
+        reload = self._reload_thread
+        if reload is not None:  # the speech model is loading: it takes its memory first
+            reload.join(90)
+        free = gpu_free_mb()
+        on_gpu = getattr(getattr(self.engine, "choice", None), "device", "cuda") == "cuda"
+        if free is not None and free < LOW_VRAM_MB and on_gpu and not needs_llm:
+            if self.llm.release():
+                self.llm.pause(MEMORY_PAUSE_S)
+                log.info("video card nearly full (%d MB free): AI cleanup paused for speed", free)
+            return
+        self._warm_if_cold()
 
     def _warm_if_cold(self) -> None:
         if self.llm.available() and not self.llm.is_loaded():
@@ -444,11 +491,12 @@ class Worker:
         emit = self.bridge.state.emit
         if self.paused and action not in (CANCEL, ABORT):
             return
-        starting = action in (PTT_START, COMMAND_START) or (
+        starting = action in (PTT_START, COMMAND_START, TRANSLATE_START) or (
             action == HANDSFREE_TOGGLE and not self.recording
         )
         stopping = (
-            action in (PTT_STOP, COMMAND_STOP, HANDSFREE_TOGGLE, BAR_CLICK) and self.recording
+            action in (PTT_STOP, COMMAND_STOP, TRANSLATE_STOP, HANDSFREE_TOGGLE, BAR_CLICK)
+            and self.recording
         )
         if starting and not self.recording:
             self._reload_in_background()
@@ -457,7 +505,7 @@ class Worker:
                 self.machine.end_handsfree()
                 return
             self._touch()
-            self._prewarm_llm()
+            self._prewarm_llm(needs_llm=action in (COMMAND_START, TRANSLATE_START))
             mute = sounds.cue_duration("start") + 0.05 if sounds.enabled else 0.0
             try:
                 try:
@@ -476,6 +524,7 @@ class Worker:
             self.recording = True
             self.handsfree = action == HANDSFREE_TOGGLE
             self.command_mode = action == COMMAND_START
+            self.translate_mode = action == TRANSLATE_START
             emit("command" if self.command_mode else "handsfree" if self.handsfree else "recording", "")
         elif stopping:
             time.sleep(TAIL_S)
@@ -489,7 +538,8 @@ class Worker:
             if self.command_mode:
                 self._finish_command(audio)
             else:
-                self._finish(audio)
+                target = self.get_settings().translate_to if self.translate_mode else None
+                self._finish(audio, translate_to=target)
         elif action in (CANCEL, ABORT) and self.recording:
             self.recorder.stop()
             self._unduck()
@@ -539,15 +589,16 @@ class Worker:
             paste_text(result.text, method_for(app.process))
             self.last_command = (app.hwnd, selected, result.text)
             self._record(result.instruction, result.text, app.process, "command", _lang, len(audio) / 16000)
-            log.info("command %r on %d chars -> %d chars", result.instruction, len(selected), len(result.text))
+            log.info("command (%d words) on %d chars -> %d chars", count_words(result.instruction), len(selected), len(result.text))
             emit("done", "")
         except Exception:  # noqa: BLE001
             log.exception("command failed")
             emit("error", "Something went wrong")
 
-    def _finish(self, audio) -> None:  # noqa: ANN001
+    def _finish(self, audio, translate_to: str | None = None) -> None:  # noqa: ANN001
         emit = self.bridge.state.emit
         s = self.get_settings()
+        t_release = time.perf_counter()
         try:
             prepared = enhance.prepare(audio, s.auto_gain)
             if prepared.silent:
@@ -569,6 +620,7 @@ class Worker:
                 initial_prompt=self.processor.whisper_prompt(),
                 quiet=s.whisper_mode,
                 languages=s.language_pair(),
+                noisy=prepared.stats.snr_db < enhance.NOISY_SNR_DB,
             )
             if not text:
                 emit("error", enhance.quiet_hint(enhance.analyze(raw_audio)))
@@ -576,17 +628,24 @@ class Worker:
             t_stt = time.perf_counter()
             app = get_active_app()
             result = self.processor.process(text, app.process, app.title)
+            final, kind, failed = result.text, result.kind, ""
+            if translate_to and kind == "text" and final:
+                try:
+                    done = translate(final, translate_to, getattr(self, "llm", None))
+                    final, kind = done.text, "translate" if done.translated else kind
+                except TranslateError as e:
+                    failed = str(e)  # what was said is pasted as it is, never lost
             t_clean = time.perf_counter()
-            if not result.text and not result.press_enter:
+            if not final and not result.press_enter:
                 emit("idle", "")
                 return
             # The text goes where the focus is NOW. Processing can take a moment, and the speaker may
             # have moved to another window or screen meanwhile (a search box, a chat): that is where
             # they want it, and the paste method, spacing and cursor reading must match that window.
             target = get_active_app()
-            out = result.text
+            out = final
             around = None
-            if result.kind == "text" and s.fit_to_text and not result.press_enter:
+            if kind in ("text", "translate") and s.fit_to_text and not result.press_enter:
                 around = read_around(target.process)
             if around is not None:  # we know what is next to the cursor
                 out = fit_to_context(out, around.before, around.after)
@@ -602,16 +661,21 @@ class Worker:
                 self.spacing.record(target.hwnd, out)
             if result.press_enter:
                 winapi.chord([winapi.VK_RETURN])
-            if result.text:
-                self.last_dictation = result.text
-                self._record(text, result.text, app.process, result.kind, lang, len(audio) / 16000)
+            if final:
+                self.last_dictation = final
+                self._record(text, final, app.process, kind, lang, len(audio) / 16000)
             now = time.perf_counter()
+            # sizes and timings only: what was said is kept in history alone, which the user controls
             log.info(
-                "[%s] raw=%r -> %r (%s, %.2fs: speech %.2f, cleanup %.2f, insert %.2f, %s)",
-                lang, text, result.text, result.kind, now - t0,
+                "[%s] %d words -> %d words (%s, %.2fs: ready %.2f, speech %.2f, cleanup %.2f, "
+                "insert %.2f, %s)",
+                lang, count_words(text), count_words(final), kind, now - t_release, t0 - t_release,
                 t_stt - t0, t_clean - t_stt, now - t_clean, app.process,
             )
-            emit("done", words_label(result.text))
+            if failed:
+                emit("error", f"{failed}: pasted as said")
+            else:
+                emit("done", words_label(final))
             if result.suggestion:
                 self.bridge.wordSuggested.emit(result.suggestion)
             self._touch()
@@ -723,6 +787,28 @@ def restore_sounds(holder: dict) -> None:
         threading.Thread(target=lambda: (worker.ducker.stop(), worker.ducker.recover()), daemon=True).start()
 
 
+def refresh_shortcut_icons() -> None:
+    """Shortcuts made by an older version keep showing its icon: point them at the current one."""
+    if sys.platform != "win32":
+        return
+    try:
+        from flow.ui.shortcuts import ensure_icon, update_icons
+
+        icons = (ensure_icon("app"), ensure_icon("stop"))  # drawn here: Qt needs the GUI thread
+
+        def work() -> None:
+            try:
+                changed = update_icons(icons=icons)
+                if changed:
+                    log.info("pointed %d shortcut(s) at the current icon", len(changed))
+            except OSError as e:
+                log.warning("could not update the shortcut icons: %s", e)
+
+        threading.Thread(target=work, name="shortcut-icons", daemon=True).start()
+    except Exception:  # noqa: BLE001 - an icon must never stop the app from starting
+        log.exception("shortcut icon check failed")
+
+
 def run_app(background: bool = False) -> int:
     setup_logging()
     qt_app = QApplication(sys.argv)
@@ -786,6 +872,7 @@ def run_app(background: bool = False) -> int:
     ctx.modelDownloadRequested.connect(lambda: events.put(DOWNLOAD))
 
     tray = Tray(qt_app.quit, hub.show_page)
+    refresh_shortcut_icons()
     ipc_server = start_ipc_server(lambda: hub.show_page("Home"))  # noqa: F841 - keep referenced
     tray.pause_toggled.connect(lambda paused: events.put(PAUSE if paused else RESUME))
     tray.copy_last_requested.connect(lambda: copy_last_dictation(holder))

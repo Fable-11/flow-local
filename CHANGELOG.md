@@ -3,7 +3,7 @@
 Every release has a version number (shown in the app under the logo and by `python -m flow --version`)
 and a git tag, so you can go back to any of them. See "Going back to an earlier version" in the README.
 
-## 0.10.0 (not released yet)
+## 0.15.0 (not released yet)
 
 - Any language pair: Settings > Language now has a main language (any of the about 100 the speech
   model knows) and an optional second one, instead of fixed English and Arabic. Each part of a
@@ -15,6 +15,135 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
 - The AI cleanup is told your languages when they are not English and Arabic, so it does not
   translate between them.
 - `flow transcribe --languages fr,de` picks the languages on the command line.
+
+## 0.14.3 (not released yet)
+
+- Safer pasting: only a real copied text proves an app is quick. A clipboard tool that touches the
+  clipboard could otherwise shorten the check and let a paste replace text after the cursor.
+- When the video card is full, the AI model now stays out for 10 minutes instead of loading again
+  after each dictation, and the limit is 400 MB free (an ordinary desktop with both models loaded
+  keeps about 900 MB). It only steps out before the speech model loads when room is short.
+- The Flow Bar repair waits longer each time a rebuild does not help, so a background that fools
+  the check cannot make it rebuild the bar every minute.
+
+## 0.14.2 (not released yet)
+
+- Faster: the speech model stays ready. Balanced memory used to unload it after 10 quiet minutes,
+  so the first dictation after every break waited for it to load again (113 times in two weeks,
+  3 seconds normally and up to a minute when the video card was busy). Only the large AI model is
+  let go when idle. The lowest-memory setting still frees both.
+- Faster when the video card is full (a game, for example): the speech model gets the card first.
+  The AI model steps out before the speech model loads, and while you speak if less than 700 MB of
+  video memory is free; that dictation is tidied by the rules. Before, both crawled in shared
+  memory and a 15-second dictation could take 25 seconds.
+- Faster pasting: when an app has just copied quickly, the check for text after the cursor takes
+  0.15 s instead of 0.5 s.
+- Fixed: the Flow Bar could stay "shown" with no picture on the screen. The bar now checks the
+  screen itself; a missing picture is repainted, then shown again, then the bar is rebuilt.
+- The log records the whole wait after you let go, including getting the speech model ready.
+
+## 0.14.1 (not released yet)
+
+- The translate shortcut has its own drawing on Home: Ctrl, Win and Shift held down, the Flow Bar
+  showing a two-arrow translate mark, then the translated line. It used to borrow push-to-talk's.
+
+## 0.14.0 (not released yet)
+
+- New: "Fix a word" under the dictations on Home. Select a dictation, click it and type only the
+  word it should have written ("impeccable"). Flow Local finds the word it misheard, shows you the
+  pair, and after your yes fixes that dictation and writes the right word next time you say it.
+
+## 0.13.1 (not released yet)
+
+- Fixed: the AI cleanup could drop a "not", "never" or "don't" (or Arabic "ما", "لا", "ليس") and
+  say the opposite of what you meant ("I do not want you to change it" became "I do want you to
+  change it"). Such a cleanup is now rejected and your own words are kept. Spoken self-corrections
+  ("Office 2019, no, Office 2021", "slide 15, not 15") and stutters ("not not") are still tidied.
+
+## 0.13.0 (not released yet)
+
+- New: translate while you dictate. Hold Ctrl+Win+Shift, speak in Arabic or English, let go: the
+  text is pasted in English, or in Arabic if you choose that in Settings > Shortcuts. It runs on the
+  local AI model, so nothing leaves your PC. A dictated request ("write me a function") is
+  translated, never carried out. If the AI is not running, your own words are pasted and the Flow
+  Bar says so. The shortcut can be changed like the others, and Home shows how it works.
+
+## 0.12.4 (not released yet)
+
+- Fixed: on a short or unclear recording the speech model could write back part of your dictionary
+  list ("Python, PDF, PDF, PDF,") instead of what you said. When the text has the shape of that
+  list, the recording is read again without the list, so your real words still come through.
+
+## 0.12.3 (not released yet)
+
+- Fixed: the Flow Bar could vanish from a monitor while the app kept working. Sleep, wake, a monitor
+  switching off, a resolution change or another always-on-top window could hide it, move it or
+  push it under other windows, and an idle bar never checked again. Every two seconds each bar now
+  makes sure it is shown, in place, on top and drawn; a dictation in progress is not touched.
+
+## 0.12.2 (not released yet)
+
+- Fixed: the desktop and Start-menu shortcuts kept the old blue icon after the new look. The icon
+  file was only drawn when the shortcuts were made, under a name that never changed, so Windows
+  kept showing its cached picture. The file name now follows the drawing, and at start the app
+  points the shortcuts you already have at the current icon (it never creates ones you deleted).
+
+## 0.12.1 (not released yet)
+
+- Fixed: "the one I want" could become "the one eye want", and "top left is" "top left eyes". The
+  eye fix now only acts after my, your, their and our ("my I hurts").
+- Fixed: a word the dictionary learned with a capital ("Code", "Link") was capitalised in every
+  sentence. When the speech model itself writes the word in lowercase at least as often, it is an
+  everyday word and is left alone; names keep their capital.
+- A pause the speech model writes as "..." is kept. It used to become a full stop and start a
+  sentence nobody said ("the. The garden").
+- The AI cleanup is rejected when it swaps who is speaking or spoken to ("the files I have" became
+  "the files you have"). Your own words are kept instead.
+
+## 0.12.0 (not released yet)
+
+- Insights: point at a day in the week chart, or move with the arrow keys, and a small card shows
+  that day's words, the English and Arabic split and how far it was from your average. The whole
+  column answers the pointer, not only the bar.
+- Fixed: a tall bar could cover the "Your average" label. The average now sits in the legend, next
+  to a dashed sample of its line.
+- Home, Shortcuts: rest the pointer on a shortcut for a moment and its story plays; passing over
+  the list does nothing.
+
+## 0.11.0 (not released yet)
+
+- Home, Shortcuts: click a shortcut and a drawing of a keyboard and screen plays how it works,
+  step by step, with your own keys in the caption. Push-to-talk, hands-free, Command Mode and Fix
+  last word each have their own story. Click the drawing to play it again, or use the arrow keys
+  to step through it. It plays once and never loops.
+
+## 0.10.0 (not released yet)
+
+- Speaking from across the desk works much better. The start sound used to be muted with a fixed
+  loudness limit that a distant voice never reaches, so the first word said while it played was
+  erased. The mute now compares with the room's own noise. On test recordings made to sound like a
+  voice 1 m away, wrong words fell from 8.6% to 3.8%, the same as speaking up close.
+- Background noise alone no longer turns into "Thank you." or "You": when a recording is barely
+  above the room's noise, a short result the speech model is unsure of is dropped.
+- Settings, Microphone: an interactive drawing for speaking from a distance. Click it, use the
+  arrow keys or pick a chip to see the headset mic lying on the desk, turned toward you, or the
+  laptop's own microphones, each with a line on what it means for what the app hears.
+- Lists: "the first page ... the second page", "my second try" and talking about the words "first
+  and second" no longer become numbered lists. A spoken list needs three items (first, second,
+  third). The AI cleanup is rejected when it makes a list you did not dictate; your own sentences
+  are kept instead.
+
+## 0.9.2 (not released yet)
+
+- Privacy: the log file no longer holds what you said. It used to record the text of every
+  dictation, even with history turned off; now it keeps sizes and timings only, and log files from
+  older versions are deleted once on the first start. Your words live in History alone, which you
+  can switch off.
+- The AI cleanup is rejected when it moves your clauses around (a fluent rewrite that can change the
+  meaning while using only words you said). Your own word order is kept instead.
+- A hesitation that trails off ("..., uh...") is removed like other fillers, and a capitalised "Um"
+  before a name is left alone.
+- `python -m flow doctor` says when the log was last written and whether it holds errors.
 
 ## 0.9.1 (not released yet)
 

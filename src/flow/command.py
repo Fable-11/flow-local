@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from flow.cleanup.llm import LlmError, OllamaClient
+from flow.cleanup.llm import LlmError, OllamaClient, strip_wrappers
 from flow.cleanup.rules import RuleOptions, apply_post, apply_pre
 
 COMMAND_SYSTEM = """You are a text editing tool inside a voice dictation app. The user selected \
@@ -64,13 +64,6 @@ def command_messages(selected: str, instruction: str) -> list[dict[str, str]]:
     return msgs
 
 
-def _strip_wrappers(text: str) -> str:
-    text = re.sub(r"</?(?:text|instruction)>", "", text, flags=re.IGNORECASE).strip()
-    if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'`" and text.count(text[0]) == 2:
-        text = text[1:-1].strip()
-    return text
-
-
 def validate_output(selected: str, out: str) -> str | None:
     if not out.strip():
         return "The AI returned nothing"
@@ -95,7 +88,7 @@ def run_command(selected: str, instruction_raw: str, llm: OllamaClient | None) -
         )
     except LlmError as e:
         raise CommandError("The AI model did not respond") from e
-    out = _strip_wrappers(raw)
+    out = strip_wrappers(raw, "text|instruction")
     problem = validate_output(selected, out)
     if problem:
         raise CommandError(problem)

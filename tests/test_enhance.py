@@ -228,3 +228,15 @@ def test_real_voice_at_a_distance_is_transcribed(tmp_path):
     engine.load()
     text = engine.transcribe(prepared.audio)[0].lower()
     assert "hear me" in text
+
+
+def test_the_log_never_holds_what_was_said(monkeypatch, caplog):
+    """History is the only place a dictation is kept, and the user can turn that off."""
+    import logging
+
+    w, _states, _ = _worker(monkeypatch)
+    with caplog.at_level(logging.DEBUG):
+        w._finish(speechlike(peak=0.4, noise_rms=0.0005))
+    logged = caplog.text.lower()
+    assert "hello there" not in logged and "my friend" not in logged
+    assert "4 words" in logged  # sizes and timings are still there for debugging
