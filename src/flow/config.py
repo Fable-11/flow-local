@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import asdict, dataclass, field, fields
 
 from flow.cleanup.llm import DEFAULT_MODEL
 from flow.hotkeys.bindings import DEFAULT_BINDINGS, find_conflicts, parse_chord
 from flow.store.settings_repo import SettingsRepo
+
+log = logging.getLogger(__name__)
 
 LANGUAGES = {
     "auto": "English and Arabic (automatic)",
@@ -146,14 +149,16 @@ def settings_from_dict(data: dict) -> Settings:
         s.translate_to = "en"
     # keep only known, parseable bindings; fill gaps with defaults
     clean = dict(DEFAULT_BINDINGS)
+    saved: set[str] = set()
     for name, chord in s.bindings.items():
         if name in DEFAULT_BINDINGS and isinstance(chord, str):
             try:
                 parse_chord(chord)
                 clean[name] = chord
+                saved.add(name)
             except ValueError:
                 pass
-    s.bindings = clean
+    s.bindings = _without_new_clashes(clean, saved)
     s.app_styles = {
         str(k).lower(): v
         for k, v in s.app_styles.items()
@@ -162,6 +167,27 @@ def settings_from_dict(data: dict) -> Settings:
     if s.mic_device is not None and not isinstance(s.mic_device, str):
         s.mic_device = None
     return s
+
+
+# Chords a newly added shortcut falls back to when its default is already one of the user's own.
+SPARE_CHORDS = ("ctrl+win+t", "ctrl+win+shift+t", "ctrl+win+alt+shift", "ctrl+win+alt+t")
+
+
+def _without_new_clashes(bindings: dict[str, str], saved: set[str]) -> dict[str, str]:
+    """A shortcut added in an update (so not in ``saved``) must not take a chord the user chose
+    for another shortcut: the first match wins, so one of the two would silently stop working."""
+    taken = {parse_chord(bindings[n]) for n in saved}
+    for name in bindings:
+        if name in saved or parse_chord(bindings[name]) not in taken:
+            taken.add(parse_chord(bindings[name]))
+            continue
+        spare = next((c for c in SPARE_CHORDS if parse_chord(c) not in taken), None)
+        if spare is None:
+            continue  # Settings shows the clash when the user opens the shortcut list
+        log.info("shortcut %s moved to %s: its default is already in use", name, spare)
+        bindings[name] = spare
+        taken.add(parse_chord(spare))
+    return bindings
 
 
 def load_settings(repo: SettingsRepo) -> Settings:

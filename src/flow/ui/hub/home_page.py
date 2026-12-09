@@ -359,6 +359,10 @@ class HomePage(QWidget):
         item = self.ctx.history.get(self.selected_id() or -1)
         if not item:
             return None
+        if item.kind != "text":  # raw holds the spoken source or instruction, not this text
+            what = {"translate": "a translation", "command": "a command"}.get(item.kind, "a snippet")
+            self._tell(f"This entry is {what}, so cleaning it again would lose it.", "Re-run cleanup")
+            return None
         fn = self.ctx.rerun_cleanup or clean_rules
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -391,9 +395,13 @@ class HomePage(QWidget):
             return False
         if not self._confirm_fix(fix.heard, fix.correct):
             return False
-        self.ctx.history.update_final(item.id, apply_fix(item.final, fix))
+        fixed = apply_fix(item.final, fix)
+        if fixed == item.final:
+            self._tell(f"“{fix.heard}” could not be found in this dictation, so nothing changed.")
+            return False
+        self.ctx.history.update_final(item.id, fixed)
         self.ctx.dictionary.add(fix.correct, fix.spoken)
-        self.refresh()
+        self.ctx.historyChanged.emit()  # every page that shows this dictation, not only Home
         return True
 
     def _confirm_fix(self, heard: str, correct: str) -> bool:
@@ -405,8 +413,8 @@ class HomePage(QWidget):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def _tell(self, text: str) -> None:
-        QMessageBox.information(self, "Fix a word", text)
+    def _tell(self, text: str, title: str = "Fix a word") -> None:
+        QMessageBox.information(self, title, text)
 
     def delete_selected(self) -> None:
         item_id = self.selected_id()
