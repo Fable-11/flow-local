@@ -341,17 +341,25 @@ class Worker:
             thread.join(90)
         return self.engine.loaded
 
-    def _prewarm_llm(self) -> None:
+    def _prewarm_llm(self, needs_llm: bool = False) -> None:
         """While the user speaks: wake the AI model, or let it go when the video card is full."""
-        if self.pipeline.use_llm:
-            threading.Thread(target=self._balance_gpu, daemon=True).start()
+        if self.pipeline.use_llm or needs_llm:
+            threading.Thread(target=self._balance_gpu, args=(needs_llm,), daemon=True).start()
 
-    def _balance_gpu(self) -> None:
+    def _balance_gpu(self, needs_llm: bool = False) -> None:
         """Speech comes first. When the card is nearly full (a game, a big model elsewhere) the
         speech model and the 4.7 GB AI model no longer fit together and both crawl into shared
-        memory. The AI model then steps out and this dictation is tidied by the rules."""
+        memory. The AI model then steps out and this dictation is tidied by the rules.
+
+        ``needs_llm``: a translation or command cannot be done without the AI model, so it is
+        never sent away for one (it would only be loaded again a moment later).
+        """
+        reload = self._reload_thread
+        if reload is not None:  # the speech model is loading: it takes its memory first
+            reload.join(90)
         free = gpu_free_mb()
-        if free is not None and free < LOW_VRAM_MB:
+        on_gpu = getattr(getattr(self.engine, "choice", None), "device", "cuda") == "cuda"
+        if free is not None and free < LOW_VRAM_MB and on_gpu and not needs_llm:
             if self.llm.release():
                 self.llm.pause(MEMORY_PAUSE_S)
                 log.info("video card nearly full (%d MB free): AI cleanup paused for speed", free)
@@ -496,7 +504,7 @@ class Worker:
                 self.machine.end_handsfree()
                 return
             self._touch()
-            self._prewarm_llm()
+            self._prewarm_llm(needs_llm=action in (COMMAND_START, TRANSLATE_START))
             mute = sounds.cue_duration("start") + 0.05 if sounds.enabled else 0.0
             try:
                 try:

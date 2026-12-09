@@ -154,3 +154,36 @@ def test_with_room_on_the_card_the_ai_model_is_woken_as_before(monkeypatch):
     w, calls = _gpu_worker(monkeypatch, None)  # no NVIDIA card or no driver: as before
     w._balance_gpu()
     assert calls == ["warm"]
+
+
+def test_a_translation_or_command_keeps_the_ai_model_on_a_full_card(monkeypatch):
+    """Translate and Command Mode need the AI model: sending it away would only make the request
+    load it straight back into the full card."""
+    w, calls = _gpu_worker(monkeypatch, 250)
+    w._balance_gpu(needs_llm=True)
+    assert "release" not in calls and calls == ["warm"]
+
+
+def test_speech_on_the_cpu_does_not_send_the_ai_model_away(monkeypatch):
+    """Freeing video memory gains nothing when the speech model runs on the processor."""
+    w, calls = _gpu_worker(monkeypatch, 250)
+    w.engine = SimpleNamespace(choice=SimpleNamespace(device="cpu"))
+    w._balance_gpu()
+    assert "release" not in calls
+
+
+def test_the_ai_model_waits_for_the_speech_model_to_finish_loading(monkeypatch):
+    import threading
+
+    w, calls = _gpu_worker(monkeypatch, 3000)
+    loading = threading.Event()
+
+    def load():
+        loading.wait(5)
+        calls.append("speech loaded")
+
+    w._reload_thread = threading.Thread(target=load)
+    w._reload_thread.start()
+    threading.Timer(0.1, loading.set).start()
+    w._balance_gpu()
+    assert calls == ["speech loaded", "warm"]
