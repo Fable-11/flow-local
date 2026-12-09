@@ -319,3 +319,115 @@ def test_the_mouse_wheel_scrolls_the_page_and_never_changes_a_setting(ctx, qtbot
         assert after == value, f"{type(control).__name__} changed under the wheel"
     assert ctx.settings == before_settings
     assert bar.value() > 0  # the page moved instead
+
+
+def test_the_microphone_section_shows_how_to_speak_from_a_distance(ctx, qtbot):
+    from PySide6.QtCore import Qt
+
+    from flow.ui import theme
+
+    page = SettingsPage(ctx)
+    qtbot.addWidget(page)
+    fig = page.mic_figure
+    assert "30 dB" in page.distance_note.text()
+    assert fig.pose == "desk" and not fig.current_art().isNull()
+    assert fig.accessibleName()  # described for screen readers
+    # the chips, a click on the drawing and the arrow keys all change what it shows
+    page.pose_chips["laptop"].click()
+    assert fig.pose == "laptop" and "laptop" in page.pose_note.text().lower()
+    qtbot.mouseClick(fig, Qt.MouseButton.LeftButton)
+    assert fig.pose == "desk" and page.pose_chips["desk"].isChecked()
+    qtbot.keyClick(fig, Qt.Key.Key_Right)
+    assert fig.pose == "aimed" and page.pose_chips["aimed"].isChecked()
+    try:
+        theme.force_palette(theme.DARK)
+        fig.refresh()
+        dark_key = fig.current_art().cacheKey()
+        theme.force_palette(theme.LIGHT)
+        fig.refresh()
+        assert fig.current_art().cacheKey() != dark_key  # follows the theme
+    finally:
+        theme.force_palette(None)
+
+
+def test_home_shortcuts_play_a_story_of_how_each_one_works(ctx, qtbot):
+    from PySide6.QtCore import Qt
+
+    from flow.ui.kit import STORIES
+
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    player = page.story
+    assert player.story == "idle" and not player.current_art().isNull()
+    # clicking a shortcut plays its story from the first step, with the user's own keys
+    qtbot.mouseClick(page.story_rows["hands_free"], Qt.MouseButton.LeftButton)
+    assert (player.story, player.step) == ("hands", 0)
+    assert page.story_rows["hands_free"].property("selected") is True
+    assert "Ctrl" in page.story_caption.text() and "Space" in page.story_caption.text()
+    assert page.story_count.text() == f"1 / {len(STORIES['hands'])}"
+    for _ in range(10):  # the steps advance on a timer and stop on the last one
+        player.advance()
+    assert player.step == len(STORIES["hands"]) - 1 and not player.playing
+    # the arrow keys step through it by hand
+    qtbot.keyClick(player, Qt.Key.Key_Left)
+    assert player.step == len(STORIES["hands"]) - 2
+    # a changed shortcut shows up in the caption
+    bindings = dict(ctx.settings.bindings)
+    bindings["push_to_talk"] = "ctrl+shift"
+    ctx.update(bindings=bindings)
+    qtbot.mouseClick(page.story_rows["push_to_talk"], Qt.MouseButton.LeftButton)
+    assert "Shift" in page.story_caption.text()
+
+
+def test_resting_the_pointer_on_a_shortcut_previews_its_story(ctx, qtbot):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    page.show()
+    row = page.story_rows["command"]
+    row.hovered.emit()
+    assert page.story.story == "idle"  # passing over a row does nothing yet
+    qtbot.waitUntil(lambda: page.story.story == "command", timeout=1000)
+    page.story_rows["push_to_talk"].hovered.emit()
+    page.story_rows["push_to_talk"].left.emit()  # moved on before the delay: no change
+    qtbot.wait(400)
+    assert page.story.story == "command"
+
+
+def test_settings_choose_the_translation_language(ctx, qtbot):
+    page = SettingsPage(ctx)
+    qtbot.addWidget(page)
+    assert page.translate_to.currentData() == "en"  # English by default
+    page.translate_to.setCurrentIndex(page.translate_to.findData("ar"))
+    assert ctx.settings.translate_to == "ar"
+    assert "translate" in page.chord_edits  # its shortcut can be changed like the others
+
+
+def test_home_fix_a_word_corrects_the_dictation_and_remembers_it(ctx, qtbot, monkeypatch):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    item = ctx.history.add("the design looks implacable now", "The design looks implacable now.")
+    ctx.historyChanged.emit()
+    page.table.selectRow(0)
+    asked = []
+    monkeypatch.setattr(
+        page, "_confirm_fix", lambda heard, correct: asked.append((heard, correct)) or True
+    )
+    assert page.fix_selected("impeccable") is True
+    assert asked == [("implacable", "impeccable")]  # you see the pair before anything changes
+    assert ctx.history.get(item).final == "The design looks impeccable now."
+    entry = next(e for e in ctx.dictionary.list() if e.written == "impeccable")
+    assert entry.spoken == "implacable" and not entry.auto
+
+
+def test_home_fix_a_word_changes_nothing_when_declined_or_not_found(ctx, qtbot, monkeypatch):
+    page = HomePage(ctx)
+    qtbot.addWidget(page)
+    item = ctx.history.add("open the second file", "Open the second file.")
+    ctx.historyChanged.emit()
+    page.table.selectRow(0)
+    monkeypatch.setattr(page, "_confirm_fix", lambda heard, correct: False)
+    monkeypatch.setattr(page, "_tell", lambda text: None)
+    assert page.fix_selected("third") is False  # declined
+    assert page.fix_selected("Open") is False  # already written that way
+    assert ctx.history.get(item).final == "Open the second file."
+    assert ctx.dictionary.list() == []

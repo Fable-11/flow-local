@@ -165,3 +165,217 @@ def test_bar_can_be_pinned_to_a_monitor_by_name(qtbot):
     assert second.isVisible() and second.state == "recording" and not first.isVisible()
     g.set_mode("screen:Gone Monitor")  # unplugged: falls back to the main display
     assert not (first.isVisible() and second.isVisible())
+
+
+# -- the bar stays put: Windows can hide, move or demote it while nothing is being dictated ------
+def test_a_bar_that_windows_hid_comes_back(qtbot, two_screens):
+    g = make_group(two_screens)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    first = g.bars[0]
+    first.hide()  # what a monitor going to sleep and waking up can leave behind
+    assert g.keep_shown() == [first]
+    assert first.isVisible() and first.state == "idle"
+    assert g.keep_shown() == []  # all fine now: nothing to repair
+
+
+def test_a_bar_follows_its_monitor_when_the_monitor_changes_size(qtbot, two_screens):
+    g = make_group(two_screens)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    two_screens[1].rect = QRect(1920, 0, 2560, 1400)  # resolution changed while idle
+    g.keep_shown()
+    bar = g.bars[1]
+    assert abs(bar.geometry().center().x() - two_screens[1].rect.center().x()) <= 1
+    assert bar.geometry().bottom() <= two_screens[1].rect.bottom() + 1
+
+
+def test_bars_hidden_on_purpose_stay_hidden(qtbot, two_screens, monkeypatch):
+    import flow.ui.flowbar as fb
+
+    monkeypatch.setattr(fb, "screen_under_cursor", lambda: two_screens[1])
+    g = make_group(two_screens, "active")
+    for b in g.bars:
+        qtbot.addWidget(b)
+    g.keep_shown()
+    assert not g.bars[0].isVisible() and g.bars[1].isVisible()
+
+
+def test_the_check_does_not_interrupt_a_dictation(qtbot, two_screens):
+    g = make_group(two_screens)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    g.set_state("recording")
+    g.push_level(0.2)
+    levels = list(g.bars[0]._levels)
+    g.keep_shown()
+    assert all(b.state == "recording" for b in g.bars)
+    assert list(g.bars[0]._levels) == levels  # the wave is not reset
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows z-order")
+def test_a_bar_that_lost_stay_on_top_gets_it_back():
+    """Needs a real window handle, so it runs in a child process on the real Windows platform."""
+    import os
+    import subprocess
+    import sys
+
+    code = "\n".join([
+        "import ctypes, sys",
+        "from PySide6.QtWidgets import QApplication",
+        "app = QApplication([])",
+        "from flow.ui.flowbar import FlowBarGroup",
+        "g = FlowBarGroup('primary')",
+        "app.processEvents()",
+        "bar = [b for b in g.bars if b.isVisible()][0]",
+        "assert bar.is_on_top(), 'shown on top'",
+        "assert g.keep_shown() == [], 'nothing to repair at first'",
+        "u = ctypes.WinDLL('user32')",
+        "u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p]"
+        " + [ctypes.c_int] * 4 + [ctypes.c_uint]",
+        "u.SetWindowPos(int(bar.winId()), ctypes.c_void_p(-2), 0, 0, 0, 0, 0x13)",
+        "assert not bar.is_on_top(), 'demoted'",
+        "assert g.keep_shown() == [bar], 'repaired'",
+        "assert bar.is_on_top(), 'back on top'",
+    ])
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stderr[-800:]
+
+
+# -- a bar that Windows still shows but whose picture is gone is rebuilt ------------------------
+def _blank_group(two_screens, results):
+    """A group whose on-screen check reports what ``results`` says, one answer per look."""
+    g = make_group(two_screens)
+    answers = iter(results)
+    g.looks_drawn = lambda bar: next(answers, True)
+    g.fullscreen_app = lambda: False
+    return g
+
+
+def test_a_bar_without_its_picture_is_repaired_step_by_step(qtbot, two_screens):
+    g = _blank_group(two_screens, [False] * 20)
+    g._bars = g._bars[:1]  # one monitor keeps the count simple
+    first = g.bars[0]
+    qtbot.addWidget(first)
+    g.keep_shown()  # one blank look can be a moment of bad luck: nothing yet
+    assert g.bars[0] is first and g.heals == []
+    g.keep_shown()
+    g.keep_shown()
+    assert [h for h in g.heals] == ["repaint", "hide and show"]
+    g.keep_shown()  # still blank: the window is rebuilt
+    new = g.bars[0]
+    qtbot.addWidget(new)
+    assert new is not first and new.isVisible() and new.state == "idle"
+    assert g.heals[-1] == "rebuilt"
+
+
+def test_a_bar_that_is_drawn_is_left_alone(qtbot, two_screens):
+    g = _blank_group(two_screens, [True] * 20)
+    before = list(g.bars)
+    for b in before:
+        qtbot.addWidget(b)
+    for _ in range(5):
+        g.keep_shown()
+    assert g.bars == before and g.heals == []
+
+
+def test_a_blank_look_followed_by_a_good_one_starts_counting_again(qtbot, two_screens):
+    g = _blank_group(two_screens, [False, True, False, True, False, True])
+    g._bars = g._bars[:1]
+    qtbot.addWidget(g.bars[0])
+    for _ in range(3):
+        g.keep_shown()
+    assert g.heals == []
+
+
+def test_no_picture_checks_during_a_dictation_or_a_full_screen_app(qtbot, two_screens):
+    g = _blank_group(two_screens, [False] * 20)
+    for b in g.bars:
+        qtbot.addWidget(b)
+    g.set_state("recording")  # a dark pill over a dark window is not a missing picture
+    for _ in range(4):
+        g.keep_shown()
+    g.set_state("idle")
+    g.fullscreen_app = lambda: True  # a game or a video covers the bar on purpose
+    for _ in range(4):
+        g.keep_shown()
+    assert g.heals == []
+
+
+def test_rebuilding_is_rate_limited(qtbot, two_screens):
+    g = _blank_group(two_screens, [False] * 40)
+    g._bars = g._bars[:1]
+    for _ in range(12):
+        g.keep_shown()
+        for b in g.bars:
+            qtbot.addWidget(b)
+    assert g.heals.count("rebuilt") == 1  # at most one rebuild a minute
+
+
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="real windows and screen")
+def test_a_blank_bar_on_real_windows_is_seen_and_rebuilt():
+    """Runs on the real Windows platform in a child process: the bars are read back from the
+    screen, one is made invisible the way Windows can lose it (cloaked), and the group repairs
+    it."""
+    import os
+    import subprocess
+    import sys
+
+    code = "\n".join([
+        "import ctypes, time",
+        "from PySide6.QtWidgets import QApplication",
+        "app = QApplication([])",
+        "from flow.ui.flowbar import FlowBarGroup, FlowBar",
+        "g = FlowBarGroup('primary')",
+        "g.fullscreen_app = lambda: False",
+        "def settle(s=0.6):",
+        "    end = time.time() + s",
+        "    while time.time() < end: app.processEvents()",
+        "settle(1.0)",
+        "bar = [b for b in g.bars if b.isVisible()][0]",
+        "assert bar.pill_on_screen() is True, 'a fresh idle bar is seen on the screen'",
+        "dwm = ctypes.WinDLL('dwmapi')",
+        "on = ctypes.c_int(1)",
+        "dwm.DwmSetWindowAttribute(int(bar.winId()), 13, ctypes.byref(on), 4)",
+        "settle()",
+        "assert bar.pill_on_screen() is False, 'the cloaked bar is seen as blank'",
+        "for _ in range(5):",
+        "    g.keep_shown(); settle()",
+        "assert 'rebuilt' in g.heals, g.heals",
+        "new = [b for b in g.bars if b.isVisible()][0]",
+        "assert new is not bar and new.pill_on_screen() is True, 'the rebuilt bar is back'",
+    ])
+    env = {**os.environ, "QT_QPA_PLATFORM": "windows"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                          timeout=90)
+    assert done.returncode == 0, done.stderr[-1200:]
+
+
+def test_a_reading_that_stays_blank_after_rebuilds_backs_off(qtbot, two_screens):
+    """A grey window behind the bar can make a drawn pill look blank. Rebuilding then fixes
+    nothing, so each rebuild doubles the wait instead of rebuilding every minute forever."""
+    g = _blank_group(two_screens, [False] * 400)
+    g._bars = g._bars[:1]
+    clock = [0.0]
+    g._now = lambda: clock[0]
+    for _ in range(60):  # an hour of looks, one a minute
+        clock[0] += 61
+        g.keep_shown()
+        for b in g.bars:
+            qtbot.addWidget(b)
+    assert 3 <= g.heals.count("rebuilt") <= 7  # not ~15 (one per streak of four looks)
+
+
+def test_a_good_reading_resets_the_rebuild_wait(qtbot, two_screens):
+    g = _blank_group(two_screens, [False] * 4 + [True] + [False] * 4)
+    g._bars = g._bars[:1]
+    clock = [0.0]
+    g._now = lambda: clock[0]
+    for _ in range(9):
+        clock[0] += 61
+        g.keep_shown()
+        for b in g.bars:
+            qtbot.addWidget(b)
+    assert g.heals.count("rebuilt") == 2

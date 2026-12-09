@@ -67,3 +67,26 @@ def test_recorder_start_drops_earlier_speech_but_keeps_ongoing_speech():
     rec.open = lambda: None
     rec.start()
     assert rec.snapshot().size == 0  # the earlier word is not part of this dictation
+
+
+def test_a_far_voice_inside_the_cue_window_is_kept():
+    """From across the desk a voice is quieter than any fixed level: compare it with the room."""
+    from flow.audio.capture import blank_cue
+
+    rng = np.random.default_rng(3)
+    room = (0.0004 * rng.standard_normal(8000)).astype(np.float32)
+    far_voice = (0.006 * rng.standard_normal(3200)).astype(np.float32)
+    audio = np.concatenate([room, room[:1600].copy(), far_voice])
+    blank_cue(audio, 8000, 4800)
+    assert float(np.abs(audio[8000:9600]).max()) == 0.0  # the quiet part of the cue is muted
+    assert float(np.sqrt(np.mean(audio[9700:12800] ** 2))) > 0.004  # the far voice is kept
+
+
+def test_a_far_voice_at_the_key_press_keeps_its_pre_roll():
+    from flow.audio.capture import select_preroll
+
+    rng = np.random.default_rng(4)
+    room = (0.0004 * rng.standard_normal(4000)).astype(np.float32)
+    far_voice = (0.004 * rng.standard_normal(4000)).astype(np.float32)
+    assert select_preroll(np.concatenate([room, room, far_voice])).size > 0
+    assert select_preroll(np.concatenate([room, far_voice, room, room])).size == 0

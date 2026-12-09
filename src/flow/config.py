@@ -33,7 +33,9 @@ BAR_SCREENS = {
 # name -> (label, minutes before the speech model unloads (0 = never), AI model keep-alive minutes)
 MEMORY_MODES = {
     "fast": ("Fastest (keep models loaded)", 0, 30),
-    "balanced": ("Balanced (unload after 10 idle minutes)", 10, 5),
+    # the speech model (about 1 GB) stays ready: reloading it made the first dictation after a
+    # break slow. Balanced only lets the large AI model go after 5 idle minutes.
+    "balanced": ("Balanced (speech always ready, AI model freed when idle)", 0, 5),
     "low": ("Lowest memory (unload after 2 idle minutes)", 2, 2),
 }
 PRECISIONS = {
@@ -57,6 +59,7 @@ BINDING_LABELS = {
     "push_to_talk": "Push-to-talk (hold)",
     "hands_free": "Hands-free (toggle)",
     "command": "Command Mode (hold)",
+    "translate": "Translate while dictating (hold)",
     "fix_last": "Fix last word",
 }
 SETTINGS_KEY = "settings"
@@ -84,6 +87,7 @@ class Settings:
     mic_device: str | None = None  # device name; None = system default
     bindings: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BINDINGS))
     double_tap: bool = True
+    translate_to: str = "en"  # the translate shortcut pastes in this language: en or ar
     history_enabled: bool = True
     history_days: int = 0  # 0 = keep forever
     launch_at_startup: bool = False
@@ -138,6 +142,8 @@ def settings_from_dict(data: dict) -> Settings:
         s.memory_mode = "balanced"
     if s.stt_precision not in PRECISIONS:
         s.stt_precision = "auto"
+    if s.translate_to not in ("en", "ar"):
+        s.translate_to = "en"
     # keep only known, parseable bindings; fill gaps with defaults
     clean = dict(DEFAULT_BINDINGS)
     for name, chord in s.bindings.items():

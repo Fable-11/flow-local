@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from flow.cleanup.rules import clean_rules
 from flow.config import BINDING_LABELS
+from flow.fixlast import apply_fix, suggest_fix
 from flow.insert.fit import has_arabic
 from flow.store.history import compute_today
 from flow.ui.hub.context import HubContext
@@ -32,17 +33,34 @@ from flow.ui.hub.widgets import (
     KeyCaps,
     Panel,
     StatusDot,
+    StoryRow,
     button,
     caption,
+    key_label,
     page_header,
     scrollable,
     section_title,
     set_role,
     style_table,
 )
-from flow.ui.kit import LANGUAGE_ROLE, RecentRowDelegate, StatTile, VoiceTrace
+from flow.ui.kit import (
+    LANGUAGE_ROLE,
+    STORIES,
+    RecentRowDelegate,
+    StatTile,
+    StoryPlayer,
+    VoiceTrace,
+)
 
 ID_ROLE = Qt.ItemDataRole.UserRole
+HOVER_REST_MS = 250  # how long the pointer rests on a shortcut before its story plays
+STORY_OF = {
+    "push_to_talk": "push",
+    "hands_free": "hands",
+    "command": "command",
+    "translate": "translate",
+    "fix_last": "fix",
+}
 
 
 def format_time(ts: datetime, today: date | None = None) -> str:
@@ -119,26 +137,52 @@ class HomePage(QWidget):
         hero_lay.addWidget(self.last_box)
         lay.addWidget(hero)
 
-        # -- shortcuts: two quiet columns of keys -------------------------------------------
+        # -- shortcuts: pick one and the drawing plays how it works ------------------------
         lay.addSpacing(8)
         lay.addWidget(section_title("Shortcuts"))
         self.shortcut_panel = QFrame()
         self.shortcut_panel.setObjectName("Card")
-        grid = QGridLayout(self.shortcut_panel)
-        grid.setContentsMargins(20, 16, 20, 16)
-        grid.setHorizontalSpacing(32)
-        grid.setVerticalSpacing(12)
+        card = QHBoxLayout(self.shortcut_panel)
+        card.setContentsMargins(12, 12, 20, 16)
+        card.setSpacing(20)
+        rows = QVBoxLayout()
+        rows.setSpacing(2)
         self._caps: dict[str, KeyCaps] = {}
+        self.story_rows: dict[str, StoryRow] = {}
         entries = [(name, label) for name, label in BINDING_LABELS.items()] + [("cancel", "Cancel")]
-        for i, (name, label) in enumerate(entries):
+        for name, label in entries:
             caps = KeyCaps("esc" if name == "cancel" else "")
-            if name != "cancel":
+            row = StoryRow(label, caps, clickable=name in STORY_OF)
+            if name in STORY_OF:
                 self._caps[name] = caps
-            cell = QHBoxLayout()
-            cell.setSpacing(12)
-            cell.addWidget(QLabel(label), 1)
-            cell.addWidget(caps)
-            grid.addLayout(cell, i // 2, i % 2)
+                self.story_rows[name] = row
+                row.clicked.connect(lambda n=name: self.show_story(n))
+                row.hovered.connect(lambda n=name: self._hover_story(n))
+                row.left.connect(self._hover_timer_stop)
+            rows.addWidget(row)
+        rows.addStretch(1)
+        card.addLayout(rows, 5)
+        side = QVBoxLayout()
+        side.setSpacing(8)
+        self.story = StoryPlayer()
+        self.story.stepChanged.connect(self._story_step)
+        side.addWidget(self.story)
+        foot = QHBoxLayout()
+        self.story_caption = caption(STORIES["idle"][0])
+        self.story_caption.setWordWrap(True)
+        foot.addWidget(self.story_caption, 1)
+        self.story_count = set_role(QLabel(""), "muted")
+        foot.addWidget(self.story_count, 0, Qt.AlignmentFlag.AlignTop)
+        side.addLayout(foot)
+        side.addStretch(1)
+        card.addLayout(side, 4)
+        self._story_binding = ""
+        # resting the pointer on a shortcut previews it; passing over the list does nothing
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(HOVER_REST_MS)
+        self._hover_timer.timeout.connect(self._hover_play)
+        self._hover_name = ""
         lay.addWidget(self.shortcut_panel)
 
         # -- recent dictations ---------------------------------------------------------------
@@ -179,11 +223,14 @@ class HomePage(QWidget):
         self.copy_btn.clicked.connect(self.copy_selected)
         self.rerun_btn = button("Re-run cleanup")
         self.rerun_btn.clicked.connect(self.rerun_selected)
+        self.fix_btn = button("Fix a word")
+        self.fix_btn.setToolTip("Type the word it should have written; it is fixed here and remembered")
+        self.fix_btn.clicked.connect(lambda: self.fix_selected())
         self.delete_btn = button("Delete", "danger")
         self.delete_btn.clicked.connect(self.delete_selected)
         actions = QHBoxLayout()
         actions.setSpacing(8)
-        for b in (self.copy_btn, self.rerun_btn, self.delete_btn):
+        for b in (self.copy_btn, self.rerun_btn, self.fix_btn, self.delete_btn):
             actions.addWidget(b)
         actions.addStretch(1)
         lay.addLayout(actions)
@@ -245,6 +292,34 @@ class HomePage(QWidget):
         for name, caps in self._caps.items():
             caps.set_chord(self.ctx.settings.bindings[name])
 
+    def show_story(self, binding: str) -> None:
+        """Select a shortcut row and play its story in the drawing."""
+        self._story_binding = binding
+        for name, row in self.story_rows.items():
+            row.set_selected(name == binding)
+        self.story.play(STORY_OF[binding])
+
+    def _hover_story(self, binding: str) -> None:
+        if binding != self._story_binding:
+            self._hover_name = binding
+            self._hover_timer.start()
+
+    def _hover_timer_stop(self) -> None:
+        self._hover_timer.stop()
+
+    def _hover_play(self) -> None:
+        if self._hover_name:
+            self.show_story(self._hover_name)
+
+    def _story_step(self, story: str, step: int) -> None:
+        lines = STORIES[story]
+        keys = ""
+        if self._story_binding:
+            chord = self.ctx.settings.bindings.get(self._story_binding, "")
+            keys = " + ".join(key_label(k) for k in chord.split("+") if k)
+        self.story_caption.setText(lines[step].format(keys=keys))
+        self.story_count.setText(f"{step + 1} / {len(lines)}" if len(lines) > 1 else "")
+
     # -- history --------------------------------------------------------------------------------
     def refresh(self) -> None:
         self._refresh_today()
@@ -266,7 +341,7 @@ class HomePage(QWidget):
         searching = bool(self.search.text())
         self.empty_note.setVisible(empty and not searching)
         self.table.setVisible(not empty or searching)
-        for b in (self.copy_btn, self.rerun_btn, self.delete_btn):
+        for b in (self.copy_btn, self.rerun_btn, self.fix_btn, self.delete_btn):
             b.setEnabled(not empty)
 
     def selected_id(self) -> int | None:
@@ -294,6 +369,44 @@ class HomePage(QWidget):
             self.ctx.history.update_final(item.id, new)
             self.refresh()
         return new
+
+    def fix_selected(self, correct: str | None = None) -> bool:
+        """Fix a misheard word in the selected dictation and teach it to the dictionary.
+
+        You type only the right word; the most similar word in the dictation is found and shown
+        for a yes before anything changes.
+        """
+        item = self.ctx.history.get(self.selected_id() or -1)
+        if not item:
+            return False
+        if correct is None:
+            correct, ok = QInputDialog.getText(
+                self, "Fix a word", "What should it have written? (up to three words)"
+            )
+            if not ok:
+                return False
+        fix = suggest_fix(item.final, correct or "")
+        if fix is None:
+            self._tell("That is already written that way, or no word in this dictation is close.")
+            return False
+        if not self._confirm_fix(fix.heard, fix.correct):
+            return False
+        self.ctx.history.update_final(item.id, apply_fix(item.final, fix))
+        self.ctx.dictionary.add(fix.correct, fix.spoken)
+        self.refresh()
+        return True
+
+    def _confirm_fix(self, heard: str, correct: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            "Fix a word",
+            f"Change “{heard}” to “{correct}” here, and write "
+            f"“{correct}” next time you say it?",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _tell(self, text: str) -> None:
+        QMessageBox.information(self, "Fix a word", text)
 
     def delete_selected(self) -> None:
         item_id = self.selected_id()

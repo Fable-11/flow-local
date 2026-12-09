@@ -42,3 +42,10 @@ def suggest_fix(last_text: str, corrected: str) -> FixSuggestion | None:
     if best is None or best[0] < MIN_RATIO:
         return None
     return FixSuggestion(best[1], corrected)
+
+
+def apply_fix(text: str, fix: FixSuggestion) -> str:
+    """Write ``fix.correct`` in place of the first whole-word ``fix.heard`` (any case)."""
+    words = r"\s+".join(map(re.escape, fix.heard.split()))
+    pattern = re.compile(rf"(?<!\w){words}(?!\w)", re.IGNORECASE)
+    return pattern.sub(lambda _m: fix.correct, text, count=1)
