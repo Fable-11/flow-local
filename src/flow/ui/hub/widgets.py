@@ -447,7 +447,13 @@ class EmptyState(QWidget):
         body = muted(text)
         body.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.setMaximumWidth(420)
-        lay.addWidget(body, 0, Qt.AlignmentFlag.AlignHCenter)
+        # centred by stretches, not an alignment flag: an aligned word-wrapped label is squeezed
+        # to its narrowest width and its lines are cut off at the top and bottom
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(body, 100)
+        row.addStretch(1)
+        lay.addLayout(row)
         if action is not None:
             lay.addSpacing(8)
             lay.addWidget(action, 0, Qt.AlignmentFlag.AlignHCenter)
