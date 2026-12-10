@@ -273,3 +273,7 @@ Flow Local is released under the [MIT License](LICENSE). It builds on open-sourc
 - Command Mode needs Ollama and is unavailable in terminals. In editors that copy the whole line when nothing is selected, make sure text is selected.
 - "Ctrl+Win+<other key>" shortcuts of Windows (such as switching virtual desktops) briefly start a dictation that is cancelled immediately.
 - Insertion uses the standard paste in every app. It is checked automatically only against a test window; in real apps it has been used by hand, so report anything that misbehaves.
+
+---
+
+Built with [Claude](https://claude.ai) by Anthropic.
