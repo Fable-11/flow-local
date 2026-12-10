@@ -1,7 +1,6 @@
 name: ci
-# Manual for now (Actions tab > ci > Run workflow). Once it has passed there, change this line to
-# `on: [push, pull_request]` so every change is checked.
-on: workflow_dispatch
+# Runs on every push and pull request; it can still be started by hand from the Actions tab.
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
