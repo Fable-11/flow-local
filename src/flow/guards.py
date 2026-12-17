@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import re
-
-_ARABIC = re.compile(r"[؀-ۿ]")
-_LATIN = re.compile(r"[A-Za-z]")
+from flow.languages import label_language  # noqa: F401 - moved to flow.languages; kept for imports
 
 
 def describe_failure(exc: BaseException) -> str:
@@ -21,15 +18,3 @@ def describe_failure(exc: BaseException) -> str:
     if isinstance(exc, OSError):
         return "Could not insert the text, see log"
     return "Something went wrong, see log"
-
-
-def label_language(text: str, detected: str) -> str:
-    """The language label of a dictation, taken from what was actually written.
-
-    The speech model can decode English words under an Arabic language tag (an accent confuses
-    the language check), so a label of "ar" on text with no Arabic letters says nothing useful.
-    """
-    arabic, latin = len(_ARABIC.findall(text)), len(_LATIN.findall(text))
-    if arabic + latin == 0:
-        return detected
-    return "ar" if arabic >= latin else "en"

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from flow.cleanup.rules import clean_rules
 from flow.config import BINDING_LABELS
 from flow.fixlast import apply_fix, suggest_fix
-from flow.insert.fit import has_arabic
+from flow.languages import has_rtl
 from flow.store.history import compute_today
 from flow.ui.hub.context import HubContext
 from flow.ui.hub.widgets import (
@@ -199,7 +199,8 @@ class HomePage(QWidget):
 
         self.history_panel = Panel()
         self.table = style_table(QTableWidget(0, 3), 48)
-        self.table.setItemDelegate(RecentRowDelegate(self.table))
+        self.row_delegate = RecentRowDelegate(self.table)
+        self.table.setItemDelegate(self.row_delegate)
         self.table.setMouseTracking(True)
         self.table.setHorizontalHeaderLabels(["Time", "App", "Text"])
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -277,7 +278,7 @@ class HomePage(QWidget):
         text = " ".join(newest[0].final.split()) if newest else ""
         self.last_text.setText(text)
         self.last_text.setLayoutDirection(
-            Qt.LayoutDirection.RightToLeft if has_arabic(text[:40]) else Qt.LayoutDirection.LeftToRight
+            Qt.LayoutDirection.RightToLeft if has_rtl(text[:40]) else Qt.LayoutDirection.LeftToRight
         )
         self.last_box.setVisible(bool(text))
 
@@ -285,8 +286,11 @@ class HomePage(QWidget):
         self.ai_button.setEnabled(False)  # one press; the status line updates by itself
         self.ctx.startOllamaRequested.emit()
 
-    def _settings_changed(self, _settings) -> None:  # noqa: ANN001
+    def _settings_changed(self, settings) -> None:  # noqa: ANN001
         self.refresh_shortcuts()
+        pair = settings.language_pair()
+        self.row_delegate.second_language = pair[1] if len(pair) > 1 else ""
+        self.table.viewport().update()
 
     def refresh_shortcuts(self) -> None:
         for name, caps in self._caps.items():
@@ -320,6 +324,8 @@ class HomePage(QWidget):
     # -- history --------------------------------------------------------------------------------
     def refresh(self) -> None:
         self._refresh_today()
+        pair = self.ctx.settings.language_pair()
+        self.row_delegate.second_language = pair[1] if len(pair) > 1 else ""
         items = self.ctx.history.recent(100, self.search.text())
         self.table.setRowCount(len(items))
         for r, it in enumerate(items):
@@ -331,7 +337,7 @@ class HomePage(QWidget):
                 cell.setData(ID_ROLE, it.id)
                 cell.setData(LANGUAGE_ROLE, it.language)
                 cell.setToolTip(it.final)
-                if c == 2 and has_arabic(text[:40]):
+                if c == 2 and has_rtl(text[:40]):
                     cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 self.table.setItem(r, c, cell)
         empty = not items

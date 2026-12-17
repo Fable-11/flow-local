@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from flow.languages import language_name
 from flow.store.history import Insights, compute_insights
 from flow.ui.hub.context import HubContext
 from flow.ui.hub.widgets import caption, page_header, scrollable, section_title, set_role
@@ -111,7 +112,9 @@ class InsightsPage(QWidget):
         self.refresh()
 
     def refresh(self) -> None:
-        ins: Insights = compute_insights(self.ctx.dictionary.db)
+        pair = self.ctx.settings.language_pair()
+        second = pair[1] if len(pair) > 1 else ""
+        ins: Insights = compute_insights(self.ctx.dictionary.db, second=second)
         saved = format_duration(ins.time_saved_s)
         self.saved_value.setText(saved)
         self.saved_note.setText(
@@ -124,7 +127,8 @@ class InsightsPage(QWidget):
         self.cards["dictations"].value.setText(f"{ins.dictations:,}")
         self.cards["wpm"].value.setText(f"{ins.wpm:.0f}" if ins.wpm else "-")
         self.cards["streak"].value.setText(str(ins.streak_days))
-        self.chart.set_days(ins.language_by_day or ins.words_by_day, ins.daily_average)
+        names = (language_name(pair[0]), language_name(second) if second else "")
+        self.chart.set_days(ins.language_by_day or ins.words_by_day, ins.daily_average, names)
         self.week_note.setText(
             week_note(ins.words_by_day[-1][1] if ins.words_by_day else 0, ins.daily_average)
         )

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from flow.guards import label_language
+from flow.languages import DEFAULT_PAIR, label_language
 from flow.stt.models import is_model_cached
 
 # Privacy: never phone home from the model hub library.
@@ -28,18 +28,22 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 log = logging.getLogger(__name__)
 
 
-# Auto-detect chooses between these. Whisper often mislabels very short audio ("Hello" as Russian,
-# Arabic as Persian or Urdu), which garbles the text; this app is for Arabic and English.
-ALLOWED_LANGUAGES = ("en", "ar")
+# Auto-detect chooses between the user's languages (English and Arabic unless they picked others).
+# Whisper often mislabels very short audio ("Hello" as Russian, Arabic as Persian or Urdu), which
+# garbles the text, so its free choice is never used.
+ALLOWED_LANGUAGES = DEFAULT_PAIR
 
 
-def pick_allowed_language(detected: str, probs: list[tuple[str, float]] | None) -> str | None:
-    """The language to force when auto-detect picked an unsupported one; None = keep it."""
-    if detected in ALLOWED_LANGUAGES or not probs:
+def pick_allowed_language(
+    detected: str,
+    probs: list[tuple[str, float]] | None,
+    allowed: tuple[str, ...] = ALLOWED_LANGUAGES,
+) -> str | None:
+    """The language to force when auto-detect picked one outside ``allowed``; None = keep it."""
+    if detected in allowed or not probs:
         return None
     by_lang = dict(probs)
-    best = max(ALLOWED_LANGUAGES, key=lambda lang: by_lang.get(lang, 0.0))
-    return best
+    return max(allowed, key=lambda lang: by_lang.get(lang, 0.0))
 
 
 class ModelNotDownloaded(RuntimeError):
@@ -216,7 +220,7 @@ def split_by_pauses(audio: np.ndarray) -> list[tuple[int, int]]:
     return merge_short_chunks(stamps, int(MIXED_MIN_CHUNK_S * 16_000))
 
 
-LANG_SURE = 0.85  # language-ID share (of English+Arabic) needed to overrule the setting
+LANG_SURE = 0.85  # language-ID share (of the two languages together) needed to overrule the setting
 LANG_UNSURE = 0.15  # between LANG_UNSURE and 1 - LANG_UNSURE the audio is too unclear to trust
 BETTER_BY = 0.1  # the second language must beat the first by this much average log-probability
 INVENTED_BELOW = -0.3  # a stock phrase is only dropped when the model was also unsure of it
@@ -269,19 +273,23 @@ def segment_quality(segments: list) -> float:
     return total / weight
 
 
-def choose_language(preferred: str | None, share_en: float) -> tuple[str, bool]:
+def choose_language(
+    preferred: str | None, share_main: float, pair: tuple[str, str] = ALLOWED_LANGUAGES
+) -> tuple[str, bool]:
     """(language to try first, whether the audio is too unclear to trust that choice).
 
-    The audio decides. The setting only breaks ties: it is overruled when language-ID is sure
-    the speech is in the other language.
+    ``share_main`` is the first language's share of the pair's language-ID probability. The audio
+    decides. The setting only breaks ties: it is overruled when language-ID is sure the speech is
+    in the other language.
     """
-    if preferred == "ar":
-        lean = "en" if share_en >= LANG_SURE else "ar"
-    elif preferred == "en":
-        lean = "ar" if share_en <= 1 - LANG_SURE else "en"
+    main, second = pair
+    if preferred == second:
+        lean = main if share_main >= LANG_SURE else second
+    elif preferred == main:
+        lean = second if share_main <= 1 - LANG_SURE else main
     else:
-        lean = "en" if share_en >= 0.5 else "ar"
-    return lean, LANG_UNSURE < share_en < 1 - LANG_UNSURE
+        lean = main if share_main >= 0.5 else second
+    return lean, LANG_UNSURE < share_main < 1 - LANG_UNSURE
 
 
 ECHO_SHARE = 0.9  # nearly every word is a dictionary entry
@@ -396,42 +404,51 @@ class SttEngine:
         initial_prompt: str | None = None,
         quiet: bool = False,
         noisy: bool = False,
+        languages: tuple[str, ...] = ALLOWED_LANGUAGES,
     ) -> tuple[str, str, float]:
         """Return (text, main_language, language_share).
 
         ``noisy``: the recording is barely above the room's noise, so a short result the model is
         unsure of is taken for noise and dropped.
 
-        English and Arabic are both understood whatever ``language`` says. The recording is cut
-        at pauses and the language of each part is taken from the audio, because a language fixed
-        in advance makes the model invent text when the speech is in the other one.
+        Both of ``languages`` are understood whatever ``language`` says. The recording is cut at
+        pauses and the language of each part is taken from the audio, because a language fixed in
+        advance makes the model invent text when the speech is in the other one. With a single
+        language there is nothing to choose: every part is written in it.
         """
         if self._model is None:
             raise RuntimeError("speech model is not loaded")
-        preferred = language if language in ALLOWED_LANGUAGES else None
         self._noisy = noisy
+        pair = tuple(languages[:2]) or ALLOWED_LANGUAGES
+        if len(pair) == 1:
+            done = self._decode(audio, pair[0], initial_prompt, quiet, 1.0)
+            return ("" if done.invented else done.text), pair[0], 1.0
+        preferred = language if language in pair else None
         chunks = self._speech_chunks(audio)
-        shares = [self._english_share(audio[a:b]) for a, b in chunks]
+        shares = [self._main_share(audio[a:b], pair) for a, b in chunks]
         if len(chunks) > 1 and None not in shares:
-            plan = [choose_language(preferred, s) for s in shares]
+            plan = [choose_language(preferred, s, pair) for s in shares]
             if len({lean for lean, _ in plan}) == 1 and not any(unsure for _, unsure in plan):
                 # one language throughout: decode the recording once and keep its context
                 lean = plan[0][0]
-                whole = self._decode(audio, lean, initial_prompt, quiet, sum(shares) / len(shares))
+                avg = sum(shares) / len(shares)
+                whole = self._decode(audio, lean, initial_prompt, quiet, avg, pair)
                 if not whole.invented and whole.text:
-                    return whole.text, label_language(whole.text, lean), whole.share
+                    return whole.text, label_language(whole.text, lean, pair), whole.share
         parts: list[str] = []
         weight: dict[str, int] = {}
         share = 1.0
-        for (a, b), share_en in zip(chunks, shares, strict=True):
-            done = self._decode_chunk(audio[a:b], preferred, initial_prompt, quiet, share_en)
+        for (a, b), share_main in zip(chunks, shares, strict=True):
+            done = self._decode_chunk(
+                audio[a:b], preferred, initial_prompt, quiet, share_main, pair
+            )
             if done.text:
                 parts.append(done.text)
                 weight[done.language] = weight.get(done.language, 0) + (b - a)
                 share = done.share
-        main = max(weight, key=weight.get) if weight else (preferred or "en")
+        main = max(weight, key=weight.get) if weight else (preferred or pair[0])
         joined = " ".join(parts).strip()
-        return joined, label_language(joined, main), share
+        return joined, label_language(joined, main, pair), share
 
     def _speech_chunks(self, audio: np.ndarray) -> list[tuple[int, int]]:
         whole = [(0, len(audio))]
@@ -443,19 +460,25 @@ class SttEngine:
             log.exception("could not split the recording at pauses")
             return whole
 
-    def _english_share(self, chunk: np.ndarray) -> float | None:
-        """English's share of the English+Arabic language-ID probability, or None if unavailable."""
+    def _main_share(self, chunk: np.ndarray, pair: tuple[str, ...]) -> float | None:
+        """The first language's share of the pair's language-ID probability, or None."""
         try:
             _lang, _prob, probs = self._model.detect_language(chunk, vad_filter=False)
             by_lang = dict(probs or [])
-            en, ar = by_lang.get("en", 0.0), by_lang.get("ar", 0.0)
-            return en / (en + ar) if en + ar > 0 else None
+            main, second = by_lang.get(pair[0], 0.0), by_lang.get(pair[1], 0.0)
+            return main / (main + second) if main + second > 0 else None
         except Exception:  # noqa: BLE001
             log.exception("language check failed; using the language setting")
             return None
 
     def _decode(
-        self, chunk: np.ndarray, lang: str, prompt: str | None, quiet: bool, share: float
+        self,
+        chunk: np.ndarray,
+        lang: str,
+        prompt: str | None,
+        quiet: bool,
+        share: float,
+        pair: tuple[str, ...] = ALLOWED_LANGUAGES,
     ) -> Decoded:
         segments, _info = self._model.transcribe(
             chunk,
@@ -475,11 +498,11 @@ class SttEngine:
         text = " ".join(s.text.strip() for s in segs).strip()
         if prompt_echo(text, prompt):
             log.info("speech model read the dictionary list back; decoding again without it")
-            return self._decode(chunk, lang, None, quiet, share)
+            return self._decode(chunk, lang, None, quiet, share, pair)
         quality = segment_quality(segs)
         if self._noisy and len(text.split()) <= DOUBT_WORDS and quality < DOUBT_BELOW:
             text = ""  # room noise read as "Thank you." or "You": nothing was said
-        return Decoded(text, quality, lang, share if lang == "en" else 1 - share)
+        return Decoded(text, quality, lang, share if lang == pair[0] else 1 - share)
 
     def _decode_chunk(
         self,
@@ -487,18 +510,19 @@ class SttEngine:
         preferred: str | None,
         prompt: str | None,
         quiet: bool,
-        share_en: float | None,
+        share_main: float | None,
+        pair: tuple[str, str] = ALLOWED_LANGUAGES,
     ) -> Decoded:
-        if share_en is None:  # no language check: trust the setting (English when it is automatic)
-            return self._decode(chunk, preferred or "en", prompt, quiet, 1.0)
-        lean, unsure = choose_language(preferred, share_en)
-        first = self._decode(chunk, lean, prompt, quiet, share_en)
+        if share_main is None:  # no language check: trust the setting (main language if automatic)
+            return self._decode(chunk, preferred or pair[0], prompt, quiet, 1.0, pair)
+        lean, unsure = choose_language(preferred, share_main, pair)
+        first = self._decode(chunk, lean, prompt, quiet, share_main, pair)
         if not unsure and not first.invented:
             return first
-        other = "ar" if lean == "en" else "en"
-        second = self._decode(chunk, other, prompt, quiet, share_en)
+        other = pair[1] if lean == pair[0] else pair[0]
+        second = self._decode(chunk, other, prompt, quiet, share_main, pair)
         if first.invented and second.invented:
-            return Decoded("", -9.0, lean, share_en)
+            return Decoded("", -9.0, lean, share_main)
         if first.invented or (not second.invented and second.quality > first.quality + BETTER_BY):
             return second
         return first

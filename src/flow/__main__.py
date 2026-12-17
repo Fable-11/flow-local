@@ -18,7 +18,12 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("transcribe", help="transcribe a WAV file or microphone audio")
     t.add_argument("--file", help="16-bit PCM WAV file")
     t.add_argument("--seconds", type=float, default=5.0, help="mic recording length")
-    t.add_argument("--language", help="force language code (ar, en); default auto")
+    t.add_argument("--language", help="language that wins when unclear (en, ar...); default auto")
+    t.add_argument(
+        "--languages",
+        default="en,ar",
+        help="the one or two languages to listen for, comma-separated (default en,ar)",
+    )
     t.add_argument("--model", default="auto")
     b = sub.add_parser("bench", help="measure transcription latency")
     b.add_argument("--file", help="WAV file; default 10 s of mic audio")
@@ -59,8 +64,14 @@ def _get_audio(file: str | None, seconds: float):
 
 def cmd_transcribe(args: argparse.Namespace) -> int:
     from flow.audio import enhance
+    from flow.languages import WHISPER_LANGUAGES, normalize_pair
     from flow.stt.engine import SttEngine, choose_model
 
+    codes = [c.strip() for c in args.languages.split(",") if c.strip()]
+    if not 1 <= len(codes) <= 2 or any(c not in WHISPER_LANGUAGES for c in codes):
+        print(f"--languages takes one or two language codes, such as en,fr (got {args.languages})")
+        return 2
+    pair = normalize_pair(codes[0], codes[1] if len(codes) > 1 else None)
     audio = _get_audio(args.file, args.seconds)
     prepared = enhance.prepare(audio)
     if prepared.silent:
@@ -68,7 +79,7 @@ def cmd_transcribe(args: argparse.Namespace) -> int:
         return 1
     eng = SttEngine(choose_model(args.model))
     eng.load(allow_download=True)  # CLI use: first run downloads the model (one-time)
-    text, lang, prob = eng.transcribe(prepared.audio, language=args.language)
+    text, lang, prob = eng.transcribe(prepared.audio, language=args.language, languages=pair)
     print(f"[{lang} {prob:.2f}] {text}")
     return 0
 

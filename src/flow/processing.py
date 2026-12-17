@@ -45,6 +45,7 @@ class TextProcessor:
         self.smart_terms = True
         self.spoken_symbols = True
         self.arabic_phrases = True
+        self.languages: tuple[str, ...] = ()  # the dictation languages, named to the AI cleanup
         # auto: add silently, ask: prompt on the bar, suggest: Dictionary page only, off
         self.learn_mode = "auto"
         self.gate: SuggestionGate | None = None
@@ -77,6 +78,7 @@ class TextProcessor:
             app_title=app_title,
             glossary=self.dictionary.words_for_prompt(),
             custom_instructions=self.custom_instructions,
+            languages=self.languages,
         )
         cleaned = self.pipeline.clean(text, ctx)
         if not cleaned.text:

@@ -7,15 +7,22 @@ from dataclasses import asdict, dataclass, field, fields
 
 from flow.cleanup.llm import DEFAULT_MODEL
 from flow.hotkeys.bindings import DEFAULT_BINDINGS, find_conflicts, parse_chord
+from flow.languages import DEFAULT_PAIR, language_name, normalize_pair
 from flow.store.settings_repo import SettingsRepo
 
 log = logging.getLogger(__name__)
 
-LANGUAGES = {
-    "auto": "English and Arabic (automatic)",
-    "en": "English first",
-    "ar": "Arabic first",
-}
+def language_choices(pair: tuple[str, ...] = DEFAULT_PAIR) -> dict[str, str]:
+    """Which language wins when the speech is unclear: automatic, or one of the pair first."""
+    if len(pair) < 2:
+        return {"auto": language_name(pair[0])}
+    names = [language_name(code) for code in pair]
+    return {"auto": f"{names[0]} and {names[1]} (automatic)"} | {
+        code: f"{name} first" for code, name in zip(pair, names, strict=True)
+    }
+
+
+LANGUAGES = language_choices(DEFAULT_PAIR)  # the choices for the default pair (English, Arabic)
 STT_MODELS = ["auto", "tiny", "base", "small", "medium", "large-v3-turbo", "large-v3"]
 SOUND_STYLES = {
     "soft": "Soft bloop (default)",
@@ -70,7 +77,9 @@ SETTINGS_KEY = "settings"
 
 @dataclass
 class Settings:
-    language: str = "auto"
+    language: str = "auto"  # which of the pair wins when unclear: "auto" or one of its codes
+    main_language: str = DEFAULT_PAIR[0]
+    second_language: str = DEFAULT_PAIR[1]  # "" = dictate in the main language only
     stt_model: str = "auto"
     cleanup_enabled: bool = True
     llm_enabled: bool = True
@@ -107,6 +116,10 @@ class Settings:
     def language_code(self) -> str | None:
         return None if self.language == "auto" else self.language
 
+    def language_pair(self) -> tuple[str, ...]:
+        """The languages to dictate in: (main,) or (main, second)."""
+        return normalize_pair(self.main_language, self.second_language)
+
 
 def _coerce(default, value):  # noqa: ANN001, ANN202
     """Keep ``value`` only if it has the same type as the default; otherwise use the default."""
@@ -129,7 +142,9 @@ def settings_from_dict(data: dict) -> Settings:
         if f.name in data:
             kwargs[f.name] = _coerce(default, data[f.name]) if default is not None else data[f.name]
     s = Settings(**kwargs)
-    if s.language not in LANGUAGES:
+    pair = s.language_pair()
+    s.main_language, s.second_language = pair[0], (pair[1] if len(pair) > 1 else "")
+    if s.language != "auto" and (len(pair) < 2 or s.language not in pair):
         s.language = "auto"
     if s.style not in STYLE_NAMES:
         s.style = "default"
