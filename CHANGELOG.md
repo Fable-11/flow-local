@@ -132,13 +132,16 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
   before a name is left alone.
 - `python -m flow doctor` says when the log was last written and whether it holds errors.
 
-## 0.9.1 (not released yet)
+## 0.9.1
 
 - Fixed: scrolling a page with the mouse wheel could change a setting when the pointer passed over a
   dropdown, number box or slider. The wheel now always scrolls the page; settings change only by
   clicking, typing or the keyboard.
+- README: the quick start command now works on a fresh Windows install
+  (`powershell -ExecutionPolicy Bypass -File scripts\setup.ps1`), and the desktop icon is described
+  as it looks now (ember sound-wave bars on a dark tile).
 
-## 0.9.0 (not released yet)
+## 0.9.0
 
 - Flow Bar: one state now hands over to the next (the trace fades into the spinner, the check mark
   draws itself), and after a dictation it shows how many words went in, for example "42 words".
@@ -147,7 +150,7 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
 - Settings: a search box narrows the page to matching settings, and a row of section chips jumps
   straight to Shortcuts, Microphone, Cleanup and the rest.
 
-## 0.8.1 (not released yet)
+## 0.8.1
 
 - Insights tells a story now. The typing time you saved is the lead number. The week chart splits
   each day into English (ember) and Arabic (sage), shows today at full strength, and draws a dashed
@@ -156,7 +159,7 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
 - Dictionary and Snippets: tables fit their rows instead of sitting in a tall empty box, and the
   Uses column shows a small bar so your most-used words stand out.
 
-## 0.8.0 (not released yet)
+## 0.8.0
 
 - New look. Graphite greys with one ember accent replace the blue. The voice trace (rounded bars that
   follow how loudly you speak) is the app's mark: live and ember in the Flow Bar, and on Home as a
@@ -169,33 +172,33 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
   Command Mode), the trace follows your voice smoothly, and nothing pulses any more. The tray icon
   matches.
 
-## 0.7.5 (not released yet)
+## 0.7.5
 
 - Polished: spacing, padding and corner radii now follow one 4 px grid and one radius scale across
   the Hub. The Flow Bar and the tray icon take their colours from the app theme (the purple command
   colour is gone). The empty strip under the status on Home no longer shows when the AI cleanup has
   nothing to report. One settings hint was reworded.
 
-## 0.7.4 (not released yet)
+## 0.7.4
 
 - Fixed: the end of the previous dictation could be eaten by the next one ("software." became
   "softwar"). While reading the text around the cursor, one lost key press could leave a character
   selected, and the paste replaced it. The app now checks that nothing is selected afterwards and
   collapses the selection if there is.
 
-## 0.7.3 (not released yet)
+## 0.7.3
 
 - Fixed: every "and" came out as "And" in the middle of sentences. The self-learning dictionary had
   learned "And" as a name and then applied it everywhere. Everyday words (and, the, but, so...) are
   no longer learned, and an already learned entry for one of them is ignored.
 
-## 0.7.2 (not released yet)
+## 0.7.2
 
 - Fixed: the AI cleanup sometimes put words in your mouth: it finished a sentence you had cut off
   ("I don't" became "I don't have the key") or added new words while rewording. The safety check
   now rejects those answers and the plain rule-based text is used instead.
 
-## 0.7.1 (not released yet)
+## 0.7.1
 
 - Fixed: two dictations in the same text ran together ("friendHello"). Two causes. When the app
   could not read what was before the cursor, it forgot that the first dictation had just put text
