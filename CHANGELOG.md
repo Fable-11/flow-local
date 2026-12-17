@@ -5,6 +5,8 @@ and a git tag, so you can go back to any of them. See "Going back to an earlier 
 
 ## 0.14.3 (not released yet)
 
+- Checks: the automatic checks (style check and tests on Windows) now run on every push and pull
+  request instead of only by hand.
 - Safer pasting: only a real copied text proves an app is quick. A clipboard tool that touches the
   clipboard could otherwise shorten the check and let a paste replace text after the cursor.
 - When the video card is full, the AI model now stays out for 10 minutes instead of loading again
