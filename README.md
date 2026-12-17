@@ -276,4 +276,6 @@ Flow Local is released under the [MIT License](LICENSE). It builds on open-sourc
 
 ---
 
-Built with [Claude](https://claude.ai) by Anthropic.
+Built with Claude Opus 5.5
+
+every idea and feature here is mine, and Claude helped me write the code.
